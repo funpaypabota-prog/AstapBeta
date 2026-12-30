@@ -1,4 +1,3 @@
-
 package com.astap.beta
 
 import android.content.Context
@@ -98,9 +97,9 @@ fun getTheme(name: String) = when (name) {
     )
 
     "Чёрно-белая" -> ThemeColors(
-        Color(0xFF000000),
+        Color.Black,
         Color(0xFF171717),
-        Color(0xFFFFFFFF),
+        Color.White,
         Color(0xFFBDBDBD),
         Color(0xFF777777),
         Color(0xFF242424)
@@ -163,6 +162,7 @@ fun saveChats(context: Context, chats: List<ChatData>, currentId: String) {
 
     chats.forEach { chat ->
         val messageArray = JSONArray()
+
         chat.messages.forEach { msg ->
             messageArray.put(
                 JSONObject()
@@ -204,13 +204,13 @@ fun copyImage(context: Context, uri: Uri): String? {
                 source.copyTo(output)
             }
         }
+
         target.absolutePath
     } catch (e: Exception) {
         null
     }
 }
 
-/* Убираем LaTeX-мусор из обычного текста */
 fun cleanMathText(input: String): String {
     var result = input
 
@@ -247,31 +247,15 @@ fun cleanMathText(input: String): String {
         .replace("\\!", "")
         .replace("$", "")
 
-    result = result.replace(
-        Regex("""\\\((.*?)\\\)"""),
-        "$1"
-    )
+    result = result.replace(Regex("""\\[a-zA-Z]+"""), "")
+    result = result.replace("{", "").replace("}", "")
+    result = result.replace(Regex("""[ \t]+"""), " ")
+    result = result.replace(Regex("""\n[ \t]+"""), "\n")
+    result = result.replace(Regex("""\n{3,}"""), "\n\n")
 
-    result = result.replace(
-        Regex("""\\\[([\s\S]*?)\\\]"""),
-        "$1"
-    )
-
-    result = result.replace(
-        Regex("""\\[a-zA-Z]+"""),
-        ""
-    )
-
-    result = result
-        .replace("{", "")
-        .replace("}", "")
-        .replace(Regex("""\s+"""), " ")
-        .trim()
-
-    return result
+    return result.trim()
 }
 
-/* Извлечение массива точек из JSON */
 fun readDrawingPoints(array: JSONArray?): List<Pair<Float, Float>> {
     if (array == null) return emptyList()
 
@@ -291,863 +275,601 @@ fun readDrawingPoints(array: JSONArray?): List<Pair<Float, Float>> {
 
     return result
 }
-
 @Composable
 fun AstapApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
 
     val prefs = remember {
         context.getSharedPreferences("astap", Context.MODE_PRIVATE)
+    }
+
+    var chats by remember {
+        mutableStateOf(loadChats(context))
+    }
+
+    var currentChatId by remember {
+        mutableStateOf(
+            prefs.getString("current_chat_id", null)
+                ?: chats.firstOrNull()?.id
+                ?: ""
+        )
+    }
+
+    if (chats.isEmpty()) {
+        val chat = createChat()
+        chats = listOf(chat)
+        currentChatId = chat.id
+    }
+
+    var themeName by remember {
+        mutableStateOf(prefs.getString("theme", "Фиолетовая") ?: "Фиолетовая")
     }
 
     var apiKey by remember {
         mutableStateOf(prefs.getString("api_key", "") ?: "")
     }
 
-    var themeName by remember {
-        mutableStateOf(prefs.getString("theme", "Чёрная") ?: "Чёрная")
-    }
+    var inputText by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var drawerOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var previewImage by remember { mutableStateOf<String?>(null) }
+    var attachedImage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf("") }
 
     val colors = getTheme(themeName)
 
-    val initialChats = remember {
-        loadChats(context).ifEmpty { listOf(createChat()) }
-    }
+    val currentChat = chats.firstOrNull { it.id == currentChatId }
+        ?: chats.first()
 
-    val chats = remember {
-        mutableStateListOf<ChatData>().apply {
-            addAll(initialChats)
+    fun updateChat(updated: ChatData) {
+        chats = chats.map {
+            if (it.id == updated.id) updated else it
         }
+        saveChats(context, chats, currentChatId)
     }
 
-    var currentId by remember {
-        mutableStateOf(
-            prefs.getString("current_chat_id", null)
-                ?.takeIf { id -> initialChats.any { it.id == id } }
-                ?: initialChats.first().id
-        )
+    fun newChat() {
+        val chat = createChat()
+        chats = chats + chat
+        currentChatId = chat.id
+        inputText = ""
+        attachedImage = null
+        drawerOpen = false
+        saveChats(context, chats, currentChatId)
     }
 
-    var prompt by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf(false) }
-    var selectedImage by remember { mutableStateOf<Uri?>(null) }
-    var showSettings by remember { mutableStateOf(false) }
-    var previewPath by remember { mutableStateOf<String?>(null) }
+    fun deleteChat(chatId: String) {
+        chats = chats.filterNot { it.id == chatId }
 
-    val scope = rememberCoroutineScope()
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val listState = rememberLazyListState()
-
-    fun persist() {
-        saveChats(context, chats.toList(), currentId)
-    }
-
-    fun updateChatMessages(
-        chatId: String,
-        newMessages: List<Message>,
-        newTitle: String? = null
-    ) {
-        val index = chats.indexOfFirst { it.id == chatId }
-
-        if (index >= 0) {
-            chats[index] = chats[index].copy(
-                messages = newMessages,
-                title = newTitle ?: chats[index].title
-            )
-            persist()
+        if (chats.isEmpty()) {
+            val chat = createChat()
+            chats = listOf(chat)
+            currentChatId = chat.id
+        } else if (currentChatId == chatId) {
+            currentChatId = chats.first().id
         }
+
+        saveChats(context, chats, currentChatId)
     }
 
-    val gallery = rememberLauncherForActivityResult(
+    val galleryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri ->
-        selectedImage = uri
+        if (uri != null) {
+            attachedImage = copyImage(context, uri)
+        }
     }
 
-    val camera = rememberLauncherForActivityResult(
+    val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
         if (bitmap != null) {
-            val folder = File(context.cacheDir, "camera")
-            folder.mkdirs()
-            val file = File(folder, "${UUID.randomUUID()}.jpg")
+            try {
+                val folder = File(context.filesDir, "astap_photos")
+                folder.mkdirs()
+                val file = File(folder, "${UUID.randomUUID()}.jpg")
 
-            file.outputStream().use {
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)
+                file.outputStream().use {
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)
+                }
+
+                attachedImage = file.absolutePath
+            } catch (e: Exception) {
+                errorMessage = "Не удалось сохранить фотографию"
             }
-
-            selectedImage = Uri.fromFile(file)
         }
     }
 
-    val currentMessages = chats.firstOrNull {
-        it.id == currentId
-    }?.messages ?: emptyList()
+    fun sendMessage() {
+        val question = inputText.trim()
+        val imagePath = attachedImage
 
-    val showDownButton by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex > 0 ||
-                listState.firstVisibleItemScrollOffset > 250
+        if (question.isEmpty() && imagePath == null) return
+        if (sending) return
+
+        if (apiKey.isBlank()) {
+            errorMessage = "Сначала добавь API-ключ Groq в настройках"
+            settingsOpen = true
+            return
         }
-    }
 
-    LaunchedEffect(currentId, currentMessages.size, loading) {
-        if (currentMessages.isNotEmpty()) {
-            val last = currentMessages.size - 1 + if (loading) 1 else 0
-            listState.animateScrollToItem(last)
-        }
-    }
+        val userMessage = Message(
+            question.ifBlank { "Что изображено на этой фотографии?" },
+            true,
+            imagePath
+        )
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet(
-                drawerContainerColor = colors.panel,
-                modifier = Modifier.width(310.dp)
-            ) {
-                Spacer(Modifier.height(18.dp))
+        val oldMessages = currentChat.messages
 
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "ASTAP BETA",
-                        color = colors.text,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold
+        val updatedMessages = oldMessages + userMessage
+
+        val updatedChat = currentChat.copy(
+            title = if (oldMessages.size <= 1 && question.isNotBlank()) {
+                question.take(35)
+            } else {
+                currentChat.title
+            },
+            messages = updatedMessages
+        )
+
+        updateChat(updatedChat)
+
+        inputText = ""
+        attachedImage = null
+        sending = true
+        errorMessage = ""
+
+        scope.launch {
+            try {
+                val answer = withContext(Dispatchers.IO) {
+                    askGroq(
+                        apiKey = apiKey,
+                        oldMessages = oldMessages,
+                        actualQuestion = userMessage.text,
+                        imagePath = imagePath
                     )
-
-                    IconButton(onClick = {
-                        scope.launch { drawerState.close() }
-                    }) {
-                        Icon(Icons.Default.Close, null, tint = colors.text)
-                    }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                val latestChat = chats.firstOrNull {
+                    it.id == currentChatId
+                }
 
-                NavigationDrawerItem(
-                    label = { Text("Новый чат") },
-                    selected = false,
-                    onClick = {
-                        val chat = createChat()
-                        chats.add(0, chat)
-                        currentId = chat.id
-                        showSettings = false
-                        prompt = ""
-                        selectedImage = null
-                        persist()
-                        scope.launch { drawerState.close() }
-                    },
-                    icon = { Icon(Icons.Default.Add, null) },
-                    colors = NavigationDrawerItemDefaults.colors(
-                        unselectedContainerColor = colors.accent.copy(alpha = 0.15f),
-                        unselectedTextColor = colors.text,
-                        unselectedIconColor = colors.accent
-                    ),
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-
-                Spacer(Modifier.height(18.dp))
-
-                Text(
-                    "ТВОИ ЧАТЫ",
-                    color = colors.secondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                )
-
-                LazyColumn(Modifier.weight(1f)) {
-                    items(chats, key = { it.id }) { chat ->
-                        NavigationDrawerItem(
-                            label = {
-                                Text(
-                                    chat.title,
-                                    maxLines = 1,
-                                    color = colors.text
-                                )
-                            },
-                            selected = chat.id == currentId && !showSettings,
-                            onClick = {
-                                currentId = chat.id
-                                showSettings = false
-                                prompt = ""
-                                selectedImage = null
-                                persist()
-                                scope.launch { drawerState.close() }
-                            },
-                            icon = {
-                                Icon(Icons.Default.ChatBubbleOutline, null)
-                            },
-                            badge = {
-                                IconButton(onClick = {
-                                    if (chats.size > 1) {
-                                        chats.removeAll { it.id == chat.id }
-
-                                        if (currentId == chat.id) {
-                                            currentId = chats.first().id
-                                        }
-                                    } else {
-                                        val replacement = createChat()
-                                        chats.clear()
-                                        chats.add(replacement)
-                                        currentId = replacement.id
-                                    }
-                                    persist()
-                                }) {
-                                    Icon(
-                                        Icons.Default.DeleteOutline,
-                                        "Удалить чат",
-                                        tint = colors.secondary
-                                    )
-                                }
-                            },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                selectedContainerColor = colors.accent.copy(alpha = 0.18f),
-                                unselectedContainerColor = Color.Transparent,
-                                selectedTextColor = colors.text,
-                                unselectedTextColor = colors.text,
-                                selectedIconColor = colors.accent,
-                                unselectedIconColor = colors.secondary
-                            ),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                if (latestChat != null) {
+                    updateChat(
+                        latestChat.copy(
+                            messages = latestChat.messages +
+                                Message(answer, false)
                         )
-                    }
+                    )
+                }
+            } catch (e: Exception) {
+                val latestChat = chats.firstOrNull {
+                    it.id == currentChatId
                 }
 
-                HorizontalDivider(color = colors.secondary.copy(alpha = 0.3f))
-
-                NavigationDrawerItem(
-                    label = { Text("Настройки", color = colors.text) },
-                    selected = showSettings,
-                    onClick = {
-                        showSettings = true
-                        scope.launch { drawerState.close() }
-                    },
-                    icon = {
-                        Icon(Icons.Default.Settings, null, tint = colors.accent)
-                    },
-                    modifier = Modifier.padding(12.dp)
-                )
-
-                Spacer(Modifier.height(12.dp))
+                if (latestChat != null) {
+                    updateChat(
+                        latestChat.copy(
+                            messages = latestChat.messages +
+                                Message(
+                                    "Ошибка: ${e.message ?: "неизвестная ошибка"}",
+                                    false
+                                )
+                        )
+                    )
+                }
+            } finally {
+                sending = false
             }
         }
-    ) {
+    }
+
+    MaterialTheme {
         Box(
-            Modifier
+            modifier = Modifier
                 .fillMaxSize()
                 .background(colors.background)
         ) {
             Column(
-                Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .padding(horizontal = 14.dp)
+                modifier = Modifier.fillMaxSize()
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.panel)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier
-                                .size(43.dp)
-                                .clip(RoundedCornerShape(15.dp))
-                                .background(colors.accent.copy(alpha = 0.18f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Default.AutoAwesome,
-                                null,
-                                tint = colors.accent,
-                                modifier = Modifier.size(25.dp)
-                            )
-                        }
-
-                        Spacer(Modifier.width(10.dp))
-
-                        Column {
-                            Text(
-                                "ASTAP BETA",
-                                color = colors.text,
-                                fontSize = 21.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                if (showSettings) "Настройки"
-                                else chats.firstOrNull { it.id == currentId }?.title ?: "Чат",
-                                color = colors.secondary,
-                                fontSize = 11.sp,
-                                maxLines = 1
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { scope.launch { drawerState.open() } },
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(colors.panel)
-                    ) {
+                    IconButton(onClick = {
+                        drawerOpen = true
+                    }) {
                         Icon(
                             Icons.Default.Menu,
-                            "Меню",
-                            tint = colors.accent,
-                            modifier = Modifier.size(27.dp)
+                            contentDescription = "Меню",
+                            tint = colors.text
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            "ASTAP BETA",
+                            color = colors.text,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 19.sp
+                        )
+
+                        Text(
+                            currentChat.title,
+                            color = colors.secondary,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+
+                    IconButton(onClick = {
+                        settingsOpen = true
+                    }) {
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = "Настройки",
+                            tint = colors.text
+                        )
+                    }
+
+                    IconButton(onClick = {
+                        newChat()
+                    }) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "Новый чат",
+                            tint = colors.text
                         )
                     }
                 }
 
-                if (showSettings) {
-                    Column(
-                        Modifier.weight(1f).fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        Text(
-                            "Оформление",
-                            color = colors.accent,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
+                val listState = rememberLazyListState()
+
+                LaunchedEffect(currentChat.messages.size) {
+                    if (currentChat.messages.isNotEmpty()) {
+                        listState.animateScrollToItem(
+                            currentChat.messages.lastIndex
                         )
+                    }
+                }
 
-                        Spacer(Modifier.height(12.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    state = listState,
+                    contentPadding = PaddingValues(
+                        horizontal = 12.dp,
+                        vertical = 14.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    itemsIndexed(currentChat.messages) { _, message ->
+                        MessageBubble(
+                            message = message,
+                            colors = colors,
+                            onImageClick = {
+                                previewImage = it
+                            }
+                        )
+                    }
 
-                        listOf(
-                            "Новогодняя",
-                            "Чёрная",
-                            "Белая",
-                            "Чёрно-белая"
-                        ).forEach { name ->
-                            val previewColors = getTheme(name)
-
+                    if (sending) {
+                        item {
                             Row(
-                                Modifier
+                                modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(bottom = 9.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(previewColors.panel)
-                                    .border(
-                                        if (themeName == name) 2.dp else 1.dp,
-                                        if (themeName == name) colors.accent
-                                        else Color.Gray.copy(alpha = 0.3f),
-                                        RoundedCornerShape(18.dp)
-                                    )
-                                    .clickable {
-                                        themeName = name
-                                        prefs.edit().putString("theme", name).apply()
-                                    }
-                                    .padding(16.dp),
+                                    .padding(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    name,
-                                    color = previewColors.text,
-                                    modifier = Modifier.weight(1f)
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = colors.accent,
+                                    strokeWidth = 2.dp
                                 )
 
-                                if (themeName == name) {
-                                    Icon(
-                                        Icons.Default.CheckCircle,
-                                        null,
-                                        tint = colors.accent
-                                    )
-                                }
+                                Spacer(Modifier.width(10.dp))
+
+                                Text(
+                                    "ASTAP думает...",
+                                    color = colors.secondary
+                                )
                             }
                         }
+                    }
+                }
 
-                        Spacer(Modifier.height(22.dp))
+                if (attachedImage != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            bitmap = BitmapFactory.decodeFile(
+                                attachedImage
+                            ).asImageBitmap(),
+                            contentDescription = "Фото",
+                            modifier = Modifier
+                                .size(65.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    previewImage = attachedImage
+                                },
+                            contentScale = ContentScale.Crop
+                        )
 
+                        IconButton(onClick = {
+                            attachedImage = null
+                        }) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Убрать фото",
+                                tint = colors.text
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.panel)
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = {
+                        galleryLauncher.launch("image/*")
+                    }) {
+                        Icon(
+                            Icons.Default.Image,
+                            contentDescription = "Галерея",
+                            tint = colors.accent
+                        )
+                    }
+
+                    IconButton(onClick = {
+                        cameraLauncher.launch(null)
+                    }) {
+                        Icon(
+                            Icons.Default.CameraAlt,
+                            contentDescription = "Камера",
+                            tint = colors.accent
+                        )
+                    }
+
+                    BasicTextField(
+                        value = inputText,
+                        onValueChange = {
+                            inputText = it
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp),
+                        textStyle = TextStyle(
+                            color = colors.text,
+                            fontSize = 15.sp
+                        ),
+                        cursorBrush = SolidColor(colors.accent),
+                        decorationBox = { innerTextField ->
+                            Box {
+                                if (inputText.isEmpty()) {
+                                    Text(
+                                        "Напиши сообщение...",
+                                        color = colors.secondary,
+                                        fontSize = 15.sp
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        }
+                    )
+
+                    IconButton(
+                        onClick = {
+                            sendMessage()
+                        },
+                        enabled = !sending
+                    ) {
+                        Icon(
+                            Icons.Default.Send,
+                            contentDescription = "Отправить",
+                            tint = if (sending) {
+                                colors.secondary
+                            } else {
+                                colors.accent
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (drawerOpen) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.55f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(0.82f)
+                            .background(colors.panel)
+                            .padding(14.dp)
+                    ) {
                         Text(
-                            "Подключение Groq",
-                            color = colors.accent,
-                            fontSize = 18.sp,
+                            "ASTAP BETA",
+                            color = colors.text,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.Bold
                         )
-
-                        OutlinedTextField(
-                            value = apiKey,
-                            onValueChange = { apiKey = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Groq API Key") },
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = colors.text,
-                                unfocusedTextColor = colors.text,
-                                focusedBorderColor = colors.accent,
-                                unfocusedBorderColor = colors.secondary,
-                                focusedLabelColor = colors.accent,
-                                unfocusedLabelColor = colors.secondary
-                            )
-                        )
-
-                        Spacer(Modifier.height(10.dp))
-
-                        Button(
-                            onClick = {
-                                prefs.edit()
-                                    .putString("api_key", apiKey.trim())
-                                    .apply()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.accent
-                            ),
-                            shape = RoundedCornerShape(15.dp)
-                        ) {
-                            Text("Сохранить ключ", color = Color.White)
-                        }
 
                         Spacer(Modifier.height(18.dp))
 
-                        Text(
-                            "Ключ хранится на этом устройстве. Не публикуй APK с личным ключом.",
-                            color = colors.secondary,
-                            fontSize = 11.sp
-                        )
-                    }
-                } else {
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(15.dp),
-                            contentPadding = PaddingValues(
-                                top = 12.dp,
-                                bottom = 18.dp
+                        Button(
+                            onClick = { newChat() },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.accent
                             )
                         ) {
-                            itemsIndexed(currentMessages) { _, message ->
-                                MessageBubble(
-                                    message = message,
-                                    colors = colors,
-                                    onPhotoClick = { previewPath = it }
-                                )
-                            }
-
-                            if (loading) {
-                                item {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(colors.bubble)
-                                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(17.dp),
-                                            color = colors.accent,
-                                            strokeWidth = 2.dp
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Text(
-                                            "ASTAP думает...",
-                                            color = colors.secondary,
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (showDownButton && !showSettings) {
-                            FloatingActionButton(
-                                onClick = {
-                                    scope.launch {
-                                        val last = currentMessages.size - 1 +
-                                            if (loading) 1 else 0
-                                        if (last >= 0) {
-                                            listState.animateScrollToItem(last)
-                                        }
-                                    }
-                                },
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(end = 8.dp, bottom = 12.dp)
-                                    .size(48.dp),
-                                containerColor = colors.accent,
-                                contentColor = Color.White,
-                                shape = CircleShape
-                            ) {
-                                Icon(
-                                    Icons.Default.KeyboardArrowDown,
-                                    "Вниз",
-                                    modifier = Modifier.size(30.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    selectedImage?.let {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 7.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.panel)
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
                             Icon(
-                                Icons.Default.Image,
-                                null,
-                                tint = colors.accent
+                                Icons.Default.Add,
+                                contentDescription = null
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text(
-                                "Фото прикреплено",
-                                color = colors.text,
-                                fontSize = 13.sp
-                            )
-                            Spacer(Modifier.weight(1f))
-                            IconButton(
-                                onClick = { selectedImage = null },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    "Убрать фото",
-                                    tint = colors.secondary
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(25.dp))
-                            .background(colors.panel)
-                            .border(
-                                1.dp,
-                                colors.accent.copy(alpha = 0.22f),
-                                RoundedCornerShape(25.dp)
-                            )
-                            .padding(horizontal = 5.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = { camera.launch(null) },
-                            modifier = Modifier.size(42.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.CameraAlt,
-                                "Камера",
-                                tint = colors.accent
-                            )
+                            Text("Новый чат")
                         }
 
-                        IconButton(
-                            onClick = { gallery.launch("image/*") },
-                            modifier = Modifier.size(42.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.AddPhotoAlternate,
-                                "Галерея",
-                                tint = colors.accent
-                            )
-                        }
+                        Spacer(Modifier.height(14.dp))
 
-                        BasicTextField(
-                            value = prompt,
-                            onValueChange = { prompt = it },
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 9.dp, vertical = 12.dp),
-                            textStyle = TextStyle(
-                                color = colors.text,
-                                fontSize = 15.sp
-                            ),
-                            maxLines = 5,
-                            decorationBox = { inner ->
-                                Box {
-                                    if (prompt.isEmpty()) {
-                                        Text(
-                                            "Напиши ASTAP...",
-                                            color = colors.secondary,
-                                            fontSize = 14.sp
-                                        )
-                                    }
-                                    inner()
-                                }
-                            }
+                        Text(
+                            "История чатов",
+                            color = colors.secondary,
+                            fontWeight = FontWeight.Bold
                         )
 
-                        IconButton(
-                            enabled = !loading,
-                            onClick = {
-                                val question = prompt.trim()
-                                val photoUri = selectedImage
-                                val sendingChatId = currentId
+                        Spacer(Modifier.height(8.dp))
 
-                                if (question.isNotEmpty() || photoUri != null) {
-                                    prompt = ""
-                                    selectedImage = null
-
-                                    val imagePath = photoUri?.let {
-                                        copyImage(context, it)
-                                    }
-
-                                    val actualQuestion = question.ifBlank {
-                                        "Что изображено на этой фотографии? Объясни подробно."
-                                    }
-
-                                    val oldMessages = chats.firstOrNull {
-                                        it.id == sendingChatId
-                                    }?.messages ?: emptyList()
-
-                                    val newMessages = oldMessages + Message(
-                                        actualQuestion,
-                                        true,
-                                        imagePath
-                                    )
-
-                                    val oldTitle = chats.firstOrNull {
-                                        it.id == sendingChatId
-                                    }?.title ?: "Новый чат"
-
-                                    val newTitle = if (
-                                        oldTitle == "Новый чат" &&
-                                        question.isNotBlank()
-                                    ) question.take(28) else oldTitle
-
-                                    updateChatMessages(
-                                        sendingChatId,
-                                        newMessages,
-                                        newTitle
-                                    )
-
-                                    if (apiKey.isBlank()) {
-                                        updateChatMessages(
-                                            sendingChatId,
-                                            newMessages + Message(
-                                                "Добавь Groq API Key в настройках.",
-                                                false
-                                            ),
-                                            newTitle
-                                        )
-                                    } else {
-                                        loading = true
-                                        val requestKey = apiKey.trim()
-
-                                        scope.launch {
-                                            val answer = withContext(Dispatchers.IO) {
-                                                try {
-                                                    val client = OkHttpClient.Builder()
-                                                        .callTimeout(
-                                                            90,
-                                                            java.util.concurrent.TimeUnit.SECONDS
-                                                        )
-                                                        .build()
-
-                                                    val content: Any =
-                                                        if (imagePath != null) {
-                                                            val bytes = File(imagePath).readBytes()
-                                                            val encoded = Base64.encodeToString(
-                                                                bytes,
-                                                                Base64.NO_WRAP
-                                                            )
-
-                                                            JSONArray()
-                                                                .put(
-                                                                    JSONObject()
-                                                                        .put("type", "text")
-                                                                        .put("text", actualQuestion)
-                                                                )
-                                                                .put(
-                                                                    JSONObject()
-                                                                        .put("type", "image_url")
-                                                                        .put(
-                                                                            "image_url",
-                                                                            JSONObject().put(
-                                                                                "url",
-                                                                                "data:image/jpeg;base64,$encoded"
-                                                                            )
-                                                                        )
-                                                                )
-                                                        } else {
-                                                            actualQuestion
-                                                        }
-
-                                                    val systemPrompt = """
-Ты ASTAP BETA — умный помощник.
-Отвечай на русском языке, понятно и по существу.
-
-ГЕОМЕТРИЯ:
-Если пользователь просит построить или показать геометрическую фигуру,
-обязательно добавь отдельный блок чертежа в конце ответа.
-
-Формат блока строго такой:
-[[DRAWING]]
-{"shapes":[
-{"type":"line","points":[[15,80],[50,15]]},
-{"type":"line","points":[[50,15],[85,80]]},
-{"type":"line","points":[[85,80],[15,80]]},
-{"type":"text","at":[10,85],"value":"A"},
-{"type":"text","at":[50,10],"value":"B"},
-{"type":"text","at":[88,85],"value":"C"}
-]}
-[[/DRAWING]]
-
-Правила чертежа:
-- Координаты всегда от 0 до 100.
-- type=line: отрезок, поле points с двумя точками.
-- type=polyline: ломаная, поле points.
-- type=polygon: замкнутый многоугольник, поле points.
-- type=circle: окружность, поле center и radius.
-- type=point: точка, поле at.
-- type=text: подпись, поля at и value.
-- type=angle: дуга угла, поля center, radius, startAngle, sweepAngle.
-- type=axes: координатные оси.
-- Для окружности используй center:[50,50], radius:25.
-- Подписи точек должны быть обычными буквами A, B, C.
-- Углы подписывай символом ∠ и градусами °.
-- Не используй LaTeX в командах чертежа.
-- Не пиши \(A), \angle ABC и подобные конструкции.
-- Не добавляй Markdown-ограждения вокруг JSON.
-- Все JSON-строки должны быть корректными.
-- Не придумывай отсутствующие в условии размеры и значения.
-- Для обычных вопросов чертёж не добавляй.
-
-Если пользователь прислал задачу:
-1. Распознай условие.
-2. Объясни решение пошагово.
-3. Укажи формулы.
-4. Если задача геометрическая и нужен рисунок, добавь блок DRAWING.
-5. После блока продолжай объяснение только если это действительно нужно.
-
-Если фото нечёткое, попроси прислать его ещё раз.
-""".trimIndent()
-
-                                                    val history = JSONArray()
-                                                    history.put(
-                                                        JSONObject()
-                                                            .put("role", "system")
-                                                            .put("content", systemPrompt)
-                                                    )
-
-                                                    history.put(
-                                                        JSONObject()
-                                                            .put("role", "user")
-                                                            .put("content", content)
-                                                    )
-
-                                                    val model = if (imagePath != null)
-                                                        "qwen/qwen3.8-27b"
-                                                    else
-                                                        "openai/gpt-oss-120b"
-
-                                                    val json = JSONObject()
-                                                        .put("model", model)
-                                                        .put("messages", history)
-                                                        .put("temperature", 0.3)
-
-                                                    val request = Request.Builder()
-                                                        .url("https://api.groq.com/openai/v1/chat/completions")
-                                                        .addHeader(
-                                                            "Authorization",
-                                                            "Bearer $requestKey"
-                                                        )
-                                                        .post(
-                                                            json.toString().toRequestBody(
-                                                                "application/json".toMediaType()
-                                                            )
-                                                        )
-                                                        .build()
-
-                                                    client.newCall(request).execute().use { response ->
-                                                        val body = response.body?.string() ?: ""
-
-                                                        if (!response.isSuccessful) {
-                                                            "Ошибка Groq ${response.code}: $body"
-                                                        } else {
-                                                            JSONObject(body)
-                                                                .getJSONArray("choices")
-                                                                .getJSONObject(0)
-                                                                .getJSONObject("message")
-                                                                .getString("content")
-                                                        }
-                                                    }
-                                                } catch (e: Exception) {
-                                                    "Ошибка: ${e.message}"
-                                                }
+                        LazyColumn(
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            items(chats.reversed()) { chat ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (chat.id == currentChatId) {
+                                                colors.bubble
+                                            } else {
+                                                Color.Transparent
                                             }
-
-                                            val latest = chats.firstOrNull {
-                                                it.id == sendingChatId
-                                            }?.messages ?: emptyList()
-
-                                            updateChatMessages(
-                                                sendingChatId,
-                                                latest + Message(answer, false)
+                                        )
+                                        .clickable {
+                                            currentChatId = chat.id
+                                            drawerOpen = false
+                                            saveChats(
+                                                context,
+                                                chats,
+                                                currentChatId
                                             )
-
-                                            loading = false
                                         }
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.Chat,
+                                        contentDescription = null,
+                                        tint = colors.accent
+                                    )
+
+                                    Spacer(Modifier.width(8.dp))
+
+                                    Text(
+                                        chat.title,
+                                        color = colors.text,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1
+                                    )
+
+                                    IconButton(
+                                        onClick = {
+                                            deleteChat(chat.id)
+                                        }
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Удалить",
+                                            tint = colors.secondary
+                                        )
                                     }
                                 }
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                settingsOpen = true
+                                drawerOpen = false
                             },
-                            modifier = Modifier
-                                .size(43.dp)
-                                .clip(CircleShape)
-                                .background(colors.accent)
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(
-                                Icons.Default.ArrowUpward,
-                                "Отправить",
-                                tint = Color.White
+                                Icons.Default.Settings,
+                                contentDescription = null
                             )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Настройки")
                         }
                     }
 
-                    Spacer(Modifier.height(6.dp))
-
-                    Text(
-                        "ASTAP может ошибаться. Проверяй важную информацию.",
-                        color = colors.secondary,
-                        fontSize = 10.sp,
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable {
+                                drawerOpen = false
+                            }
                     )
                 }
             }
 
-            if (themeName == "Новогодняя") {
-                Snowfall(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(top = 65.dp)
+            if (settingsOpen) {
+                SettingsDialog(
+                    colors = colors,
+                    themeName = themeName,
+                    apiKey = apiKey,
+                    onThemeChange = {
+                        themeName = it
+                        prefs.edit().putString("theme", it).apply()
+                    },
+                    onApiKeyChange = {
+                        apiKey = it
+                        prefs.edit().putString("api_key", it).apply()
+                    },
+                    onClose = {
+                        settingsOpen = false
+                    }
                 )
             }
-        }
-    }
 
-    previewPath?.let { path ->
-        Dialog(onDismissRequest = { previewPath = null }) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.8f)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color.Black)
-                    .clickable { previewPath = null },
-                contentAlignment = Alignment.Center
-            ) {
-                val bitmap = remember(path) {
-                    BitmapFactory.decodeFile(path)
-                }
+            if (previewImage != null) {
+                ImagePreviewDialog(
+                    path = previewImage!!,
+                    onClose = {
+                        previewImage = null
+                    }
+                )
+            }
 
-                if (bitmap != null) {
-                    androidx.compose.foundation.Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = "Фото",
-                        modifier = Modifier.fillMaxWidth(),
-                        contentScale = ContentScale.Fit
-                    )
-                }
+            if (errorMessage.isNotBlank()) {
+                AlertDialog(
+                    onDismissRequest = {
+                        errorMessage = ""
+                    },
+                    title = {
+                        Text("ASTAP")
+                    },
+                    text = {
+                        Text(errorMessage)
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            errorMessage = ""
+                        }) {
+                            Text("ОК")
+                        }
+                    }
+                )
             }
         }
     }
@@ -1157,430 +879,375 @@ fun AstapApp() {
 fun MessageBubble(
     message: Message,
     colors: ThemeColors,
-    onPhotoClick: (String) -> Unit
+    onImageClick: (String) -> Unit
 ) {
     Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = if (message.user)
-            Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.Bottom
-    ) {
-        if (!message.user) {
-            Box(
-                Modifier
-                    .padding(end = 7.dp, bottom = 3.dp)
-                    .size(29.dp)
-                    .clip(CircleShape)
-                    .background(colors.accent.copy(alpha = 0.2f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Default.AutoAwesome,
-                    null,
-                    tint = colors.accent,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (message.user) {
+            Arrangement.End
+        } else {
+            Arrangement.Start
         }
-
+    ) {
         Column(
-            Modifier
-                .widthIn(max = 310.dp)
-                .clip(
-                    RoundedCornerShape(
-                        topStart = 21.dp,
-                        topEnd = 21.dp,
-                        bottomStart = if (message.user) 21.dp else 6.dp,
-                        bottomEnd = if (message.user) 6.dp else 21.dp
-                    )
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    if (message.user) colors.bubble else colors.panel
                 )
-                .background(if (message.user) colors.accent else colors.bubble)
-                .padding(13.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+                .padding(12.dp)
         ) {
-            message.imagePath?.let { path ->
-                ChatPhoto(path) { onPhotoClick(path) }
-            }
-
-            if (message.text.isNotBlank()) {
-                MessageText(
-                    text = message.text,
-                    color = if (message.user) Color.White else colors.text,
-                    accent = colors.accent
-                )
-            }
-        }
-    }
-}
-
-/* Разделяет текст ответа и блоки рисунков */
-@Composable
-fun MessageText(
-    text: String,
-    color: Color,
-    accent: Color
-) {
-    val drawingRegex = Regex(
-        """\[\[DRAWING\]\]([\s\S]*?)\[\[/DRAWING\]\]"""
-    )
-
-    val matches = drawingRegex.findAll(text).toList()
-
-    if (matches.isEmpty()) {
-        Text(
-            cleanMathText(text),
-            color = color,
-            fontSize = 15.sp,
-            lineHeight = 22.sp
-        )
-        return
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        var cursor = 0
-
-        matches.forEach { match ->
-            val before = text.substring(cursor, match.range.first)
-
-            if (before.isNotBlank()) {
+            if (!message.user) {
                 Text(
-                    cleanMathText(before),
-                    color = color,
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp
+                    "ASTAP",
+                    color = colors.accent,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
                 )
+
+                Spacer(Modifier.height(5.dp))
             }
 
-            GeometryDrawing(
-                json = match.groupValues[1].trim(),
-                accent = accent
-            )
+            if (message.imagePath != null) {
+                val bitmap = remember(message.imagePath) {
+                    BitmapFactory.decodeFile(message.imagePath)
+                }
 
-            cursor = match.range.last + 1
-        }
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "Прикреплённое фото",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                onImageClick(message.imagePath)
+                            },
+                        contentScale = ContentScale.Crop
+                    )
 
-        val after = text.substring(cursor)
-
-        if (after.isNotBlank()) {
-            Text(
-                cleanMathText(after),
-                color = color,
-                fontSize = 15.sp,
-                lineHeight = 22.sp
-            )
-        }
-    }
-}
-
-/* Универсальный геометрический чертёж */
-@Composable
-fun GeometryDrawing(
-    json: String,
-    accent: Color
-) {
-    val shapes = remember(json) {
-        try {
-            JSONObject(json).optJSONArray("shapes") ?: JSONArray()
-        } catch (e: Exception) {
-            JSONArray()
-        }
-    }
-
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(17.dp))
-            .background(accent.copy(alpha = 0.08f))
-            .border(
-                1.dp,
-                accent.copy(alpha = 0.25f),
-                RoundedCornerShape(17.dp)
-            )
-            .padding(10.dp)
-    ) {
-        Text(
-            "Геометрический чертёж",
-            color = accent,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp
-        )
-
-        Spacer(Modifier.height(6.dp))
-
-        Canvas(
-            Modifier
-                .fillMaxWidth()
-                .height(225.dp)
-        ) {
-            val native = drawContext.canvas.nativeCanvas
-
-            val save = native.save()
-
-            val unit = min(size.width, size.height) / 100f
-            val offsetX = (size.width - 100f * unit) / 2f
-            val offsetY = (size.height - 100f * unit) / 2f
-
-            native.translate(offsetX, offsetY)
-            native.scale(unit, unit)
-
-            val colorInt = accent.toArgb()
-
-            val linePaint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
-                color = colorInt
-                style = NativePaint.Style.STROKE
-                strokeWidth = 1.1f
-                strokeCap = NativePaint.Cap.ROUND
-                strokeJoin = NativePaint.Join.ROUND
-            }
-
-            val fillPaint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
-                color = colorInt
-                style = NativePaint.Style.FILL
-            }
-
-            val textPaint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
-                color = colorInt
-                textSize = 5.2f
-                typeface = android.graphics.Typeface.create(
-                    android.graphics.Typeface.DEFAULT,
-                    android.graphics.Typeface.BOLD
-                )
-            }
-
-            fun px(value: Double, fallback: Float = 50f): Float {
-                return value.toFloat().coerceIn(0f, 100f)
-            }
-
-            fun point(array: JSONArray?): Pair<Float, Float>? {
-                if (array == null || array.length() < 2) return null
-                return Pair(
-                    px(array.optDouble(0, 50.0)),
-                    px(array.optDouble(1, 50.0))
-                )
-            }
-
-            fun drawSegment(
-                first: Pair<Float, Float>,
-                second: Pair<Float, Float>
-            ) {
-                native.drawLine(
-                    first.first,
-                    first.second,
-                    second.first,
-                    second.second,
-                    linePaint
-                )
-            }
-
-            for (i in 0 until shapes.length()) {
-                val shape = shapes.optJSONObject(i) ?: continue
-                val type = shape.optString("type").lowercase()
-
-                when (type) {
-                    "line" -> {
-                        val points = readDrawingPoints(
-                            shape.optJSONArray("points")
-                        )
-                        if (points.size >= 2) {
-                            drawSegment(points[0], points[1])
-                        }
-                    }
-
-                    "polyline", "polygon" -> {
-                        val points = readDrawingPoints(
-                            shape.optJSONArray("points")
-                        )
-
-                        if (points.size >= 2) {
-                            val path = android.graphics.Path()
-                            path.moveTo(points[0].first, points[0].second)
-
-                            for (p in points.drop(1)) {
-                                path.lineTo(p.first, p.second)
-                            }
-
-                            if (type == "polygon") {
-                                path.close()
-                            }
-
-                            native.drawPath(path, linePaint)
-                        }
-                    }
-
-                    "circle" -> {
-                        val center = point(shape.optJSONArray("center"))
-                        val radius = shape.optDouble("radius", 20.0)
-                            .toFloat().coerceIn(1f, 48f)
-
-                        if (center != null) {
-                            native.drawCircle(
-                                center.first,
-                                center.second,
-                                radius,
-                                linePaint
-                            )
-                        }
-                    }
-
-                    "point" -> {
-                        val at = point(shape.optJSONArray("at"))
-
-                        if (at != null) {
-                            native.drawCircle(
-                                at.first,
-                                at.second,
-                                1.5f,
-                                fillPaint
-                            )
-                        }
-                    }
-
-                    "text" -> {
-                        val at = point(shape.optJSONArray("at"))
-                        val value = cleanMathText(
-                            shape.optString("value", "")
-                        )
-
-                        if (at != null && value.isNotBlank()) {
-                            native.drawText(
-                                value,
-                                at.first,
-                                at.second,
-                                textPaint
-                            )
-                        }
-                    }
-
-                    "angle" -> {
-                        val center = point(shape.optJSONArray("center"))
-                        val radius = shape.optDouble("radius", 9.0)
-                            .toFloat().coerceIn(2f, 25f)
-
-                        val start = shape.optDouble(
-                            "startAngle",
-                            0.0
-                        ).toFloat()
-
-                        val sweep = shape.optDouble(
-                            "sweepAngle",
-                            45.0
-                        ).toFloat().coerceIn(-360f, 360f)
-
-                        if (center != null) {
-                            val rect = RectF(
-                                center.first - radius,
-                                center.second - radius,
-                                center.first + radius,
-                                center.second + radius
-                            )
-
-                            native.drawArc(
-                                rect,
-                                start,
-                                sweep,
-                                false,
-                                linePaint
-                            )
-                        }
-                    }
-
-                    "axes" -> {
-                        drawSegment(
-                            Pair(8f, 88f),
-                            Pair(92f, 88f)
-                        )
-                        drawSegment(
-                            Pair(12f, 92f),
-                            Pair(12f, 8f)
-                        )
-
-                        native.drawLine(
-                            92f, 88f, 88f, 85f, linePaint
-                        )
-                        native.drawLine(
-                            92f, 88f, 88f, 91f, linePaint
-                        )
-                        native.drawLine(
-                            12f, 8f, 9f, 12f, linePaint
-                        )
-                        native.drawLine(
-                            12f, 8f, 15f, 12f, linePaint
-                        )
-
-                        native.drawText("X", 93f, 90f, textPaint)
-                        native.drawText("Y", 7f, 7f, textPaint)
-                        native.drawText("0", 5f, 96f, textPaint)
-                    }
+                    Spacer(Modifier.height(7.dp))
                 }
             }
 
-            native.restoreToCount(save)
+            Text(
+                cleanMathText(message.text),
+                color = colors.text,
+                fontSize = 15.sp
+            )
         }
     }
 }
 
 @Composable
-fun Snowfall(modifier: Modifier = Modifier) {
-    val flakes = remember {
-        List(65) {
-            Triple(
-                Random.nextFloat(),
-                Random.nextFloat(),
-                Random.nextFloat() * 3f + 1.5f
-            )
-        }
+fun SettingsDialog(
+    colors: ThemeColors,
+    themeName: String,
+    apiKey: String,
+    onThemeChange: (String) -> Unit,
+    onApiKeyChange: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    var keyText by remember(apiKey) {
+        mutableStateOf(apiKey)
     }
 
-    val transition = rememberInfiniteTransition(label = "snow")
+    var selectedTheme by remember(themeName) {
+        mutableStateOf(themeName)
+    }
 
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = 8500,
-                easing = LinearEasing
-            ),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "snowfall"
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = colors.panel,
+        title = {
+            Text(
+                "Настройки ASTAP",
+                color = colors.text
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    "API-ключ Groq",
+                    color = colors.text,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = keyText,
+                    onValueChange = {
+                        keyText = it
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = {
+                        Text("Вставь API-ключ")
+                    },
+                    visualTransformation =
+                        androidx.compose.ui.text.input.PasswordVisualTransformation()
+                )
+
+                Spacer(Modifier.height(18.dp))
+
+                Text(
+                    "Тема оформления",
+                    color = colors.text,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                val themes = listOf(
+                    "Фиолетовая",
+                    "Новогодняя",
+                    "Чёрная",
+                    "Белая",
+                    "Чёрно-белая"
+                )
+
+                themes.forEach { theme ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                selectedTheme = theme
+                            }
+                            .padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selectedTheme == theme,
+                            onClick = {
+                                selectedTheme = theme
+                            }
+                        )
+
+                        Text(
+                            theme,
+                            color = colors.text
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onApiKeyChange(keyText.trim())
+                onThemeChange(selectedTheme)
+                onClose()
+            }) {
+                Text("Сохранить")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onClose) {
+                Text("Отмена")
+            }
+        }
     )
-
-    Canvas(modifier) {
-        flakes.forEachIndexed { index, flake ->
-            val x = flake.first * size.width +
-                kotlin.math.sin((progress * 6.28f + index).toDouble()).toFloat() * 12f
-
-            val y = ((flake.second + progress) % 1f) * size.height
-
-            drawCircle(
-                color = Color.White.copy(alpha = 0.65f),
-                radius = flake.third,
-                center = Offset(x, y)
-            )
-        }
-    }
 }
 
 @Composable
-fun ChatPhoto(
+fun ImagePreviewDialog(
     path: String,
-    onClick: () -> Unit
+    onClose: () -> Unit
 ) {
     val bitmap = remember(path) {
         BitmapFactory.decodeFile(path)
     }
 
-    if (bitmap != null) {
-        androidx.compose.foundation.Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = "Фото в сообщении",
+    Dialog(onDismissRequest = onClose) {
+        Box(
             modifier = Modifier
-                .widthIn(max = 245.dp)
-                .heightIn(max = 230.dp)
-                .clip(RoundedCornerShape(15.dp))
-                .clickable { onClick() },
-            contentScale = ContentScale.Crop
+                .fillMaxWidth()
+                .background(Color.Black, RoundedCornerShape(12.dp))
+                .clickable {
+                    onClose()
+                }
+                .padding(8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "Просмотр фотографии",
+                    modifier = Modifier.fillMaxWidth(),
+                    contentScale = ContentScale.Fit
+                )
+            }
+        }
+    }
+}
+suspend fun askGroq(
+    apiKey: String,
+    oldMessages: List<Message>,
+    actualQuestion: String,
+    imagePath: String?
+): String {
+
+    val client = OkHttpClient.Builder()
+        .callTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+        .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
+
+    val systemPrompt = """
+Ты — ASTAP BETA, умный ИИ-помощник.
+
+ОБЩЕНИЕ:
+- Отвечай на русском языке, если пользователь не попросил другой язык.
+- Будь дружелюбным, понятным и внимательным.
+- Учитывай всю предыдущую переписку.
+- Не воспринимай каждое новое сообщение как отдельный вопрос.
+- Если пользователь пишет "почему?", "а дальше?", "объясни второй шаг", "а это как?" — определи, к чему относится вопрос, используя историю чата.
+- Не заставляй пользователя повторять уже предоставленную информацию.
+- Если контекста действительно недостаточно, задай один уточняющий вопрос.
+
+ОБЪЯСНЕНИЯ:
+- Объясняй подробно, но простыми словами.
+- Разбивай большие ответы на абзацы.
+- Для инструкций используй нумерованные шаги.
+- Не пропускай важные промежуточные действия.
+- Для сложных тем приводи понятные примеры.
+
+МАТЕМАТИКА:
+- Показывай ход решения, а не только ответ.
+- Сначала записывай условие, затем формулу, подстановку и результат.
+- Проверяй вычисления.
+- Используй понятные математические символы.
+
+ГЕОМЕТРИЯ:
+- Если пользователь просит построить геометрический чертёж, при необходимости добавляй в конец ответа блок:
+[[DRAWING]]
+{"type":"line","points":[[0,0],[100,100]]}
+[[/DRAWING]]
+- Координаты должны быть числовыми.
+- Не добавляй блок чертежа, если он не нужен.
+
+ВАЖНО:
+- Не выдумывай факты.
+- Если не уверен в ответе, честно скажи об этом.
+- Помни, что текущий вопрос может быть продолжением предыдущего.
+""".trimIndent()
+
+    val history = JSONArray()
+
+    history.put(
+        JSONObject()
+            .put("role", "system")
+            .put("content", systemPrompt)
+    )
+
+    // Передаём предыдущие сообщения, чтобы модель помнила разговор.
+    // Последнее сообщение добавляется отдельно ниже.
+    val contextMessages = oldMessages.takeLast(30)
+
+    for (message in contextMessages) {
+        val content = if (message.imagePath != null) {
+            message.text +
+                "\n[Ранее в этом чате пользователь прикреплял фотографию.]"
+        } else {
+            message.text
+        }
+
+        history.put(
+            JSONObject()
+                .put(
+                    "role",
+                    if (message.user) "user" else "assistant"
+                )
+                .put("content", content)
         )
+    }
+
+    val latestContent: Any = if (imagePath != null) {
+        val bytes = File(imagePath).readBytes()
+        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+        JSONArray()
+            .put(
+                JSONObject()
+                    .put("type", "text")
+                    .put("text", actualQuestion)
+            )
+            .put(
+                JSONObject()
+                    .put("type", "image_url")
+                    .put(
+                        "image_url",
+                        JSONObject().put(
+                            "url",
+                            "data:image/jpeg;base64,$base64"
+                        )
+                    )
+            )
+    } else {
+        actualQuestion
+    }
+
+    history.put(
+        JSONObject()
+            .put("role", "user")
+            .put("content", latestContent)
+    )
+
+    val model = if (imagePath != null) {
+        "qwen/qwen3.8-27b"
+    } else {
+        "openai/gpt-oss-120b"
+    }
+
+    val requestJson = JSONObject()
+        .put("model", model)
+        .put("messages", history)
+        .put("temperature", 0.6)
+        .put("max_tokens", 4096)
+
+    val body = requestJson.toString()
+        .toRequestBody("application/json".toMediaType())
+
+    val request = Request.Builder()
+        .url("https://api.groq.com/openai/v1/chat/completions")
+        .addHeader("Authorization", "Bearer $apiKey")
+        .addHeader("Content-Type", "application/json")
+        .post(body)
+        .build()
+
+    return withContext(Dispatchers.IO) {
+        client.newCall(request).execute().use { response ->
+
+            val responseText = response.body?.string().orEmpty()
+
+            if (!response.isSuccessful) {
+                throw Exception(
+                    "Groq API (${response.code}): $responseText"
+                )
+            }
+
+            val json = JSONObject(responseText)
+
+            val choices = json.optJSONArray("choices")
+                ?: throw Exception("Groq не вернул ответ")
+
+            if (choices.length() == 0) {
+                throw Exception("Пустой ответ от Groq")
+            }
+
+            val message = choices
+                .getJSONObject(0)
+                .getJSONObject("message")
+
+            val answer = message.optString("content", "")
+
+            if (answer.isBlank()) {
+                throw Exception("Модель вернула пустой ответ")
+            }
+
+            cleanMathText(answer)
+        }
     }
 }
