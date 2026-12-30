@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.util.Base64
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Paint as NativePaint
+import android.graphics.RectF
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,6 +31,8 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -44,6 +48,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import kotlin.random.Random
+import kotlin.math.*
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,24 +80,39 @@ data class ThemeColors(
 
 fun getTheme(name: String) = when (name) {
     "Новогодняя" -> ThemeColors(
-        Color(0xFF080B17), Color(0xFF171D30),
-        Color.White, Color(0xFFB5C1D8),
-        Color(0xFF91C8FF), Color(0xFF1B2940)
+        Color(0xFF080B17),
+        Color(0xFF171D30),
+        Color.White,
+        Color(0xFFB5C1D8),
+        Color(0xFF91C8FF),
+        Color(0xFF1B2940)
     )
+
     "Белая" -> ThemeColors(
-        Color(0xFFF4F2FA), Color.White,
-        Color(0xFF171323), Color(0xFF777184),
-        Color(0xFF7545C8), Color(0xFFEAE5F4)
+        Color(0xFFF4F2FA),
+        Color.White,
+        Color(0xFF171323),
+        Color(0xFF777184),
+        Color(0xFF7545C8),
+        Color(0xFFEAE5F4)
     )
+
     "Чёрно-белая" -> ThemeColors(
-        Color(0xFF777777), Color(0xFF333333),
-        Color.White, Color(0xFFDDDDDD),
-        Color.White, Color(0xFF555555)
+        Color(0xFF000000),
+        Color(0xFF171717),
+        Color(0xFFFFFFFF),
+        Color(0xFFBDBDBD),
+        Color(0xFF777777),
+        Color(0xFF242424)
     )
+
     else -> ThemeColors(
-        Color(0xFF100D19), Color(0xFF1D1928),
-        Color.White, Color(0xFFAAA2B8),
-        Color(0xFFAD7BFF), Color(0xFF252130)
+        Color(0xFF100D19),
+        Color(0xFF1D1928),
+        Color.White,
+        Color(0xFFAAA2B8),
+        Color(0xFFAD7BFF),
+        Color(0xFF252130)
     )
 }
 
@@ -188,6 +208,88 @@ fun copyImage(context: Context, uri: Uri): String? {
     } catch (e: Exception) {
         null
     }
+}
+
+/* Убираем LaTeX-мусор из обычного текста */
+fun cleanMathText(input: String): String {
+    var result = input
+
+    result = result
+        .replace("\\(", "")
+        .replace("\\)", "")
+        .replace("\\[", "")
+        .replace("\\]", "")
+        .replace("\\angle", "∠")
+        .replace("\\measuredangle", "∠")
+        .replace("\\degree", "°")
+        .replace("\\circ", "°")
+        .replace("\\times", "×")
+        .replace("\\cdot", "·")
+        .replace("\\pi", "π")
+        .replace("\\alpha", "α")
+        .replace("\\beta", "β")
+        .replace("\\gamma", "γ")
+        .replace("\\theta", "θ")
+        .replace("\\neq", "≠")
+        .replace("\\leq", "≤")
+        .replace("\\geq", "≥")
+        .replace("\\approx", "≈")
+        .replace("\\infty", "∞")
+        .replace("\\sqrt", "√")
+        .replace("\\pm", "±")
+        .replace("\\rightarrow", "→")
+        .replace("\\to", "→")
+        .replace("\\text{", "")
+        .replace("\\mathrm{", "")
+        .replace("\\mathbf{", "")
+        .replace("\\,", " ")
+        .replace("\\;", " ")
+        .replace("\\!", "")
+        .replace("$", "")
+
+    result = result.replace(
+        Regex("""\\\((.*?)\\\)"""),
+        "$1"
+    )
+
+    result = result.replace(
+        Regex("""\\\[([\s\S]*?)\\\]"""),
+        "$1"
+    )
+
+    result = result.replace(
+        Regex("""\\[a-zA-Z]+"""),
+        ""
+    )
+
+    result = result
+        .replace("{", "")
+        .replace("}", "")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+
+    return result
+}
+
+/* Извлечение массива точек из JSON */
+fun readDrawingPoints(array: JSONArray?): List<Pair<Float, Float>> {
+    if (array == null) return emptyList()
+
+    val result = mutableListOf<Pair<Float, Float>>()
+
+    for (i in 0 until array.length()) {
+        val point = array.optJSONArray(i) ?: continue
+        if (point.length() < 2) continue
+
+        result.add(
+            Pair(
+                point.optDouble(0, 0.0).toFloat(),
+                point.optDouble(1, 0.0).toFloat()
+            )
+        )
+    }
+
+    return result
 }
 
 @Composable
@@ -522,12 +624,14 @@ fun AstapApp() {
                             "Белая",
                             "Чёрно-белая"
                         ).forEach { name ->
+                            val previewColors = getTheme(name)
+
                             Row(
                                 Modifier
                                     .fillMaxWidth()
                                     .padding(bottom = 9.dp)
                                     .clip(RoundedCornerShape(18.dp))
-                                    .background(getTheme(name).panel)
+                                    .background(previewColors.panel)
                                     .border(
                                         if (themeName == name) 2.dp else 1.dp,
                                         if (themeName == name) colors.accent
@@ -543,7 +647,7 @@ fun AstapApp() {
                             ) {
                                 Text(
                                     name,
-                                    color = getTheme(name).text,
+                                    color = previewColors.text,
                                     modifier = Modifier.weight(1f)
                                 )
 
@@ -833,7 +937,12 @@ fun AstapApp() {
                                         scope.launch {
                                             val answer = withContext(Dispatchers.IO) {
                                                 try {
-                                                    val client = OkHttpClient()
+                                                    val client = OkHttpClient.Builder()
+                                                        .callTimeout(
+                                                            90,
+                                                            java.util.concurrent.TimeUnit.SECONDS
+                                                        )
+                                                        .build()
 
                                                     val content: Any =
                                                         if (imagePath != null) {
@@ -864,27 +973,61 @@ fun AstapApp() {
                                                             actualQuestion
                                                         }
 
+                                                    val systemPrompt = """
+Ты ASTAP BETA — умный помощник.
+Отвечай на русском языке, понятно и по существу.
+
+ГЕОМЕТРИЯ:
+Если пользователь просит построить или показать геометрическую фигуру,
+обязательно добавь отдельный блок чертежа в конце ответа.
+
+Формат блока строго такой:
+[[DRAWING]]
+{"shapes":[
+{"type":"line","points":[[15,80],[50,15]]},
+{"type":"line","points":[[50,15],[85,80]]},
+{"type":"line","points":[[85,80],[15,80]]},
+{"type":"text","at":[10,85],"value":"A"},
+{"type":"text","at":[50,10],"value":"B"},
+{"type":"text","at":[88,85],"value":"C"}
+]}
+[[/DRAWING]]
+
+Правила чертежа:
+- Координаты всегда от 0 до 100.
+- type=line: отрезок, поле points с двумя точками.
+- type=polyline: ломаная, поле points.
+- type=polygon: замкнутый многоугольник, поле points.
+- type=circle: окружность, поле center и radius.
+- type=point: точка, поле at.
+- type=text: подпись, поля at и value.
+- type=angle: дуга угла, поля center, radius, startAngle, sweepAngle.
+- type=axes: координатные оси.
+- Для окружности используй center:[50,50], radius:25.
+- Подписи точек должны быть обычными буквами A, B, C.
+- Углы подписывай символом ∠ и градусами °.
+- Не используй LaTeX в командах чертежа.
+- Не пиши \(A), \angle ABC и подобные конструкции.
+- Не добавляй Markdown-ограждения вокруг JSON.
+- Все JSON-строки должны быть корректными.
+- Не придумывай отсутствующие в условии размеры и значения.
+- Для обычных вопросов чертёж не добавляй.
+
+Если пользователь прислал задачу:
+1. Распознай условие.
+2. Объясни решение пошагово.
+3. Укажи формулы.
+4. Если задача геометрическая и нужен рисунок, добавь блок DRAWING.
+5. После блока продолжай объяснение только если это действительно нужно.
+
+Если фото нечёткое, попроси прислать его ещё раз.
+""".trimIndent()
+
                                                     val history = JSONArray()
                                                     history.put(
                                                         JSONObject()
                                                             .put("role", "system")
-                                                            .put(
-                                                                "content",
-                                                                """
-                                                                Ты ASTAP BETA — дружелюбный и умный помощник.
-                                                                Отвечай красиво, понятно и по существу.
-                                                                Если пользователь прислал контрольную или задачу по геометрии:
-                                                                1. Внимательно распознай условие и рисунок.
-                                                                2. Объясни решение пошагово.
-                                                                3. Используй обозначения углов: ∠ABC, ∠A, 90°.
-                                                                4. Если нужен треугольник, добавь отдельную строку:
-                                                                [[TRIANGLE:A,B,C]]
-                                                                Вместо A,B,C подставь обозначения вершин.
-                                                                5. После рисунка объясни, что на нём изображено.
-                                                                Не выдумывай данные, которых нет в задании.
-                                                                Если фото нечёткое, попроси прислать его ещё раз.
-                                                                """.trimIndent()
-                                                            )
+                                                            .put("content", systemPrompt)
                                                     )
 
                                                     history.put(
@@ -901,6 +1044,7 @@ fun AstapApp() {
                                                     val json = JSONObject()
                                                         .put("model", model)
                                                         .put("messages", history)
+                                                        .put("temperature", 0.3)
 
                                                     val request = Request.Builder()
                                                         .url("https://api.groq.com/openai/v1/chat/completions")
@@ -1069,101 +1213,308 @@ fun MessageBubble(
     }
 }
 
+/* Разделяет текст ответа и блоки рисунков */
 @Composable
 fun MessageText(
     text: String,
     color: Color,
     accent: Color
 ) {
-    val lines = text.lines()
+    val drawingRegex = Regex(
+        """\[\[DRAWING\]\]([\s\S]*?)\[\[/DRAWING\]\]"""
+    )
 
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        lines.forEach { line ->
-            val triangle = Regex(
-                """\[\[TRIANGLE:([^,\]]+),([^,\]]+),([^\]]+)]]"""
-            ).find(line.trim())
+    val matches = drawingRegex.findAll(text).toList()
 
-            if (triangle != null) {
-                val a = triangle.groupValues[1].trim()
-                val b = triangle.groupValues[2].trim()
-                val c = triangle.groupValues[3].trim()
+    if (matches.isEmpty()) {
+        Text(
+            cleanMathText(text),
+            color = color,
+            fontSize = 15.sp,
+            lineHeight = 22.sp
+        )
+        return
+    }
 
-                TriangleDiagram(a, b, c, accent)
-            } else if (line.isNotBlank()) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        var cursor = 0
+
+        matches.forEach { match ->
+            val before = text.substring(cursor, match.range.first)
+
+            if (before.isNotBlank()) {
                 Text(
-                    line,
+                    cleanMathText(before),
                     color = color,
                     fontSize = 15.sp,
                     lineHeight = 22.sp
                 )
             }
+
+            GeometryDrawing(
+                json = match.groupValues[1].trim(),
+                accent = accent
+            )
+
+            cursor = match.range.last + 1
+        }
+
+        val after = text.substring(cursor)
+
+        if (after.isNotBlank()) {
+            Text(
+                cleanMathText(after),
+                color = color,
+                fontSize = 15.sp,
+                lineHeight = 22.sp
+            )
         }
     }
 }
 
+/* Универсальный геометрический чертёж */
 @Composable
-fun TriangleDiagram(
-    a: String,
-    b: String,
-    c: String,
+fun GeometryDrawing(
+    json: String,
     accent: Color
 ) {
+    val shapes = remember(json) {
+        try {
+            JSONObject(json).optJSONArray("shapes") ?: JSONArray()
+        } catch (e: Exception) {
+            JSONArray()
+        }
+    }
+
     Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(17.dp))
-            .background(accent.copy(alpha = 0.09f))
+            .background(accent.copy(alpha = 0.08f))
+            .border(
+                1.dp,
+                accent.copy(alpha = 0.25f),
+                RoundedCornerShape(17.dp)
+            )
             .padding(10.dp)
     ) {
         Text(
-            "Геометрическая схема",
+            "Геометрический чертёж",
             color = accent,
             fontWeight = FontWeight.Bold,
             fontSize = 12.sp
         )
 
-        BoxWithConstraints(
+        Spacer(Modifier.height(6.dp))
+
+        Canvas(
             Modifier
                 .fillMaxWidth()
-                .height(155.dp)
+                .height(225.dp)
         ) {
-            Canvas(Modifier.fillMaxSize()) {
-                val p1 = Offset(size.width * 0.15f, size.height * 0.85f)
-                val p2 = Offset(size.width * 0.50f, size.height * 0.12f)
-                val p3 = Offset(size.width * 0.86f, size.height * 0.85f)
+            val native = drawContext.canvas.nativeCanvas
 
-                drawLine(accent, p1, p2, 4.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(accent, p2, p3, 4.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(accent, p3, p1, 4.dp.toPx(), cap = StrokeCap.Round)
+            val save = native.save()
 
-                listOf(p1, p2, p3).forEach {
-                    drawCircle(Color.White, 5.dp.toPx(), it)
-                    drawCircle(accent, 4.dp.toPx(), it)
+            val unit = min(size.width, size.height) / 100f
+            val offsetX = (size.width - 100f * unit) / 2f
+            val offsetY = (size.height - 100f * unit) / 2f
+
+            native.translate(offsetX, offsetY)
+            native.scale(unit, unit)
+
+            val colorInt = accent.toArgb()
+
+            val linePaint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
+                color = colorInt
+                style = NativePaint.Style.STROKE
+                strokeWidth = 1.1f
+                strokeCap = NativePaint.Cap.ROUND
+                strokeJoin = NativePaint.Join.ROUND
+            }
+
+            val fillPaint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
+                color = colorInt
+                style = NativePaint.Style.FILL
+            }
+
+            val textPaint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
+                color = colorInt
+                textSize = 5.2f
+                typeface = android.graphics.Typeface.create(
+                    android.graphics.Typeface.DEFAULT,
+                    android.graphics.Typeface.BOLD
+                )
+            }
+
+            fun px(value: Double, fallback: Float = 50f): Float {
+                return value.toFloat().coerceIn(0f, 100f)
+            }
+
+            fun point(array: JSONArray?): Pair<Float, Float>? {
+                if (array == null || array.length() < 2) return null
+                return Pair(
+                    px(array.optDouble(0, 50.0)),
+                    px(array.optDouble(1, 50.0))
+                )
+            }
+
+            fun drawSegment(
+                first: Pair<Float, Float>,
+                second: Pair<Float, Float>
+            ) {
+                native.drawLine(
+                    first.first,
+                    first.second,
+                    second.first,
+                    second.second,
+                    linePaint
+                )
+            }
+
+            for (i in 0 until shapes.length()) {
+                val shape = shapes.optJSONObject(i) ?: continue
+                val type = shape.optString("type").lowercase()
+
+                when (type) {
+                    "line" -> {
+                        val points = readDrawingPoints(
+                            shape.optJSONArray("points")
+                        )
+                        if (points.size >= 2) {
+                            drawSegment(points[0], points[1])
+                        }
+                    }
+
+                    "polyline", "polygon" -> {
+                        val points = readDrawingPoints(
+                            shape.optJSONArray("points")
+                        )
+
+                        if (points.size >= 2) {
+                            val path = android.graphics.Path()
+                            path.moveTo(points[0].first, points[0].second)
+
+                            for (p in points.drop(1)) {
+                                path.lineTo(p.first, p.second)
+                            }
+
+                            if (type == "polygon") {
+                                path.close()
+                            }
+
+                            native.drawPath(path, linePaint)
+                        }
+                    }
+
+                    "circle" -> {
+                        val center = point(shape.optJSONArray("center"))
+                        val radius = shape.optDouble("radius", 20.0)
+                            .toFloat().coerceIn(1f, 48f)
+
+                        if (center != null) {
+                            native.drawCircle(
+                                center.first,
+                                center.second,
+                                radius,
+                                linePaint
+                            )
+                        }
+                    }
+
+                    "point" -> {
+                        val at = point(shape.optJSONArray("at"))
+
+                        if (at != null) {
+                            native.drawCircle(
+                                at.first,
+                                at.second,
+                                1.5f,
+                                fillPaint
+                            )
+                        }
+                    }
+
+                    "text" -> {
+                        val at = point(shape.optJSONArray("at"))
+                        val value = cleanMathText(
+                            shape.optString("value", "")
+                        )
+
+                        if (at != null && value.isNotBlank()) {
+                            native.drawText(
+                                value,
+                                at.first,
+                                at.second,
+                                textPaint
+                            )
+                        }
+                    }
+
+                    "angle" -> {
+                        val center = point(shape.optJSONArray("center"))
+                        val radius = shape.optDouble("radius", 9.0)
+                            .toFloat().coerceIn(2f, 25f)
+
+                        val start = shape.optDouble(
+                            "startAngle",
+                            0.0
+                        ).toFloat()
+
+                        val sweep = shape.optDouble(
+                            "sweepAngle",
+                            45.0
+                        ).toFloat().coerceIn(-360f, 360f)
+
+                        if (center != null) {
+                            val rect = RectF(
+                                center.first - radius,
+                                center.second - radius,
+                                center.first + radius,
+                                center.second + radius
+                            )
+
+                            native.drawArc(
+                                rect,
+                                start,
+                                sweep,
+                                false,
+                                linePaint
+                            )
+                        }
+                    }
+
+                    "axes" -> {
+                        drawSegment(
+                            Pair(8f, 88f),
+                            Pair(92f, 88f)
+                        )
+                        drawSegment(
+                            Pair(12f, 92f),
+                            Pair(12f, 8f)
+                        )
+
+                        native.drawLine(
+                            92f, 88f, 88f, 85f, linePaint
+                        )
+                        native.drawLine(
+                            92f, 88f, 88f, 91f, linePaint
+                        )
+                        native.drawLine(
+                            12f, 8f, 9f, 12f, linePaint
+                        )
+                        native.drawLine(
+                            12f, 8f, 15f, 12f, linePaint
+                        )
+
+                        native.drawText("X", 93f, 90f, textPaint)
+                        native.drawText("Y", 7f, 7f, textPaint)
+                        native.drawText("0", 5f, 96f, textPaint)
+                    }
                 }
             }
 
-            Text(
-                a,
-                color = accent,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.BottomStart)
-                    .padding(start = maxWidth * 0.08f, bottom = 3.dp)
-            )
-
-            Text(
-                b,
-                color = accent,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.TopCenter)
-            )
-
-            Text(
-                c,
-                color = accent,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.BottomEnd)
-                    .padding(end = maxWidth * 0.08f, bottom = 3.dp)
-            )
+            native.restoreToCount(save)
         }
     }
 }
