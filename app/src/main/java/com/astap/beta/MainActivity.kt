@@ -11,11 +11,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -180,7 +180,9 @@ fun copyImage(context: Context, uri: Uri): String? {
         } ?: return null
 
         input.use { source ->
-            target.outputStream().use { output -> source.copyTo(output) }
+            target.outputStream().use { output ->
+                source.copyTo(output)
+            }
         }
         target.absolutePath
     } catch (e: Exception) {
@@ -191,6 +193,7 @@ fun copyImage(context: Context, uri: Uri): String? {
 @Composable
 fun AstapApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
+
     val prefs = remember {
         context.getSharedPreferences("astap", Context.MODE_PRIVATE)
     }
@@ -198,6 +201,7 @@ fun AstapApp() {
     var apiKey by remember {
         mutableStateOf(prefs.getString("api_key", "") ?: "")
     }
+
     var themeName by remember {
         mutableStateOf(prefs.getString("theme", "Чёрная") ?: "Чёрная")
     }
@@ -209,7 +213,9 @@ fun AstapApp() {
     }
 
     val chats = remember {
-        mutableStateListOf<ChatData>().apply { addAll(initialChats) }
+        mutableStateListOf<ChatData>().apply {
+            addAll(initialChats)
+        }
     }
 
     var currentId by remember {
@@ -240,6 +246,7 @@ fun AstapApp() {
         newTitle: String? = null
     ) {
         val index = chats.indexOfFirst { it.id == chatId }
+
         if (index >= 0) {
             chats[index] = chats[index].copy(
                 messages = newMessages,
@@ -251,7 +258,9 @@ fun AstapApp() {
 
     val gallery = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
-    ) { uri -> selectedImage = uri }
+    ) { uri ->
+        selectedImage = uri
+    }
 
     val camera = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicturePreview()
@@ -260,9 +269,11 @@ fun AstapApp() {
             val folder = File(context.cacheDir, "camera")
             folder.mkdirs()
             val file = File(folder, "${UUID.randomUUID()}.jpg")
+
             file.outputStream().use {
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)
             }
+
             selectedImage = Uri.fromFile(file)
         }
     }
@@ -280,9 +291,8 @@ fun AstapApp() {
 
     LaunchedEffect(currentId, currentMessages.size, loading) {
         if (currentMessages.isNotEmpty()) {
-            listState.animateScrollToItem(
-                currentMessages.size - 1 + if (loading) 1 else 0
-            )
+            val last = currentMessages.size - 1 + if (loading) 1 else 0
+            listState.animateScrollToItem(last)
         }
     }
 
@@ -306,6 +316,7 @@ fun AstapApp() {
                         fontSize = 22.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
+
                     IconButton(onClick = {
                         scope.launch { drawerState.close() }
                     }) {
@@ -351,7 +362,11 @@ fun AstapApp() {
                     items(chats, key = { it.id }) { chat ->
                         NavigationDrawerItem(
                             label = {
-                                Text(chat.title, maxLines = 1, color = colors.text)
+                                Text(
+                                    chat.title,
+                                    maxLines = 1,
+                                    color = colors.text
+                                )
                             },
                             selected = chat.id == currentId && !showSettings,
                             onClick = {
@@ -369,6 +384,7 @@ fun AstapApp() {
                                 IconButton(onClick = {
                                     if (chats.size > 1) {
                                         chats.removeAll { it.id == chat.id }
+
                                         if (currentId == chat.id) {
                                             currentId = chats.first().id
                                         }
@@ -400,7 +416,7 @@ fun AstapApp() {
                     }
                 }
 
-                Divider(color = colors.secondary.copy(alpha = 0.3f))
+                HorizontalDivider(color = colors.secondary.copy(alpha = 0.3f))
 
                 NavigationDrawerItem(
                     label = { Text("Настройки", color = colors.text) },
@@ -414,6 +430,7 @@ fun AstapApp() {
                     },
                     modifier = Modifier.padding(12.dp)
                 )
+
                 Spacer(Modifier.height(12.dp))
             }
         }
@@ -496,6 +513,7 @@ fun AstapApp() {
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
+
                         Spacer(Modifier.height(12.dp))
 
                         listOf(
@@ -528,6 +546,7 @@ fun AstapApp() {
                                     color = getTheme(name).text,
                                     modifier = Modifier.weight(1f)
                                 )
+
                                 if (themeName == name) {
                                     Icon(
                                         Icons.Default.CheckCircle,
@@ -580,6 +599,7 @@ fun AstapApp() {
                         }
 
                         Spacer(Modifier.height(18.dp))
+
                         Text(
                             "Ключ хранится на этом устройстве. Не публикуй APK с личным ключом.",
                             color = colors.secondary,
@@ -597,7 +617,7 @@ fun AstapApp() {
                                 bottom = 18.dp
                             )
                         ) {
-                            itemsIndexed(currentMessages) { index, message ->
+                            itemsIndexed(currentMessages) { _, message ->
                                 MessageBubble(
                                     message = message,
                                     colors = colors,
@@ -630,14 +650,7 @@ fun AstapApp() {
                             }
                         }
 
-                        AnimatedVisibility(
-                            visible = showDownButton && !showSettings,
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 8.dp, bottom = 12.dp),
-                            enter = fadeIn() + scaleIn(),
-                            exit = fadeOut() + scaleOut()
-                        ) {
+                        if (showDownButton && !showSettings) {
                             FloatingActionButton(
                                 onClick = {
                                     scope.launch {
@@ -648,7 +661,10 @@ fun AstapApp() {
                                         }
                                     }
                                 },
-                                modifier = Modifier.size(48.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 8.dp, bottom = 12.dp)
+                                    .size(48.dp),
                                 containerColor = colors.accent,
                                 contentColor = Color.White,
                                 shape = CircleShape
@@ -861,7 +877,7 @@ fun AstapApp() {
                                                                 1. Внимательно распознай условие и рисунок.
                                                                 2. Объясни решение пошагово.
                                                                 3. Используй обозначения углов: ∠ABC, ∠A, 90°.
-                                                                4. Если нужен треугольник, обязательно добавь отдельную строку в формате:
+                                                                4. Если нужен треугольник, добавь отдельную строку:
                                                                 [[TRIANGLE:A,B,C]]
                                                                 Вместо A,B,C подставь обозначения вершин.
                                                                 5. После рисунка объясни, что на нём изображено.
@@ -870,6 +886,7 @@ fun AstapApp() {
                                                                 """.trimIndent()
                                                             )
                                                     )
+
                                                     history.put(
                                                         JSONObject()
                                                             .put("role", "user")
@@ -900,6 +917,7 @@ fun AstapApp() {
 
                                                     client.newCall(request).execute().use { response ->
                                                         val body = response.body?.string() ?: ""
+
                                                         if (!response.isSuccessful) {
                                                             "Ошибка Groq ${response.code}: $body"
                                                         } else {
@@ -923,6 +941,7 @@ fun AstapApp() {
                                                 sendingChatId,
                                                 latest + Message(answer, false)
                                             )
+
                                             loading = false
                                         }
                                     }
@@ -976,6 +995,7 @@ fun AstapApp() {
                 val bitmap = remember(path) {
                     BitmapFactory.decodeFile(path)
                 }
+
                 if (bitmap != null) {
                     androidx.compose.foundation.Image(
                         bitmap = bitmap.asImageBitmap(),
@@ -1107,9 +1127,6 @@ fun TriangleDiagram(
                 .fillMaxWidth()
                 .height(155.dp)
         ) {
-            val w = constraints.maxWidth.toFloat()
-            val h = constraints.maxHeight.toFloat()
-
             Canvas(Modifier.fillMaxSize()) {
                 val p1 = Offset(size.width * 0.15f, size.height * 0.85f)
                 val p2 = Offset(size.width * 0.50f, size.height * 0.12f)
@@ -1132,12 +1149,14 @@ fun TriangleDiagram(
                 modifier = Modifier.align(Alignment.BottomStart)
                     .padding(start = maxWidth * 0.08f, bottom = 3.dp)
             )
+
             Text(
                 b,
                 color = accent,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
+
             Text(
                 c,
                 color = accent,
@@ -1162,6 +1181,7 @@ fun Snowfall(modifier: Modifier = Modifier) {
     }
 
     val transition = rememberInfiniteTransition(label = "snow")
+
     val progress by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -1179,12 +1199,12 @@ fun Snowfall(modifier: Modifier = Modifier) {
         flakes.forEachIndexed { index, flake ->
             val x = flake.first * size.width +
                 kotlin.math.sin((progress * 6.28f + index).toDouble()).toFloat() * 12f
+
             val y = ((flake.second + progress) % 1f) * size.height
-            val radius = flake.third
 
             drawCircle(
                 color = Color.White.copy(alpha = 0.65f),
-                radius = radius,
+                radius = flake.third,
                 center = Offset(x, y)
             )
         }
