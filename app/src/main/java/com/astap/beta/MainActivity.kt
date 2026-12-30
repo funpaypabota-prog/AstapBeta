@@ -1,18 +1,23 @@
+
 package com.astap.beta
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -22,30 +27,35 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
-
-data class ChatMessage(val text: String, val fromUser: Boolean)
+import org.json.JSONArray
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { AstapApp() }
+        setContent {
+            AstapApp()
+        }
     }
 }
+
+data class ChatMessage(
+    val text: String,
+    val isUser: Boolean
+)
 
 @Composable
 fun AstapApp() {
     val context = LocalContext.current
     val prefs = remember {
-        context.getSharedPreferences("astap_settings", 0)
+        context.getSharedPreferences("astap", Context.MODE_PRIVATE)
     }
 
     var apiKey by remember {
         mutableStateOf(prefs.getString("api_key", "") ?: "")
     }
-    var showSettings by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
+    var showSettings by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
 
     val messages = remember {
@@ -56,244 +66,279 @@ fun AstapApp() {
 
     val scope = rememberCoroutineScope()
 
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Color(0xFFBB86FC),
-            background = Color(0xFF100B18),
-            surface = Color(0xFF1B1425)
-        )
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = Color(0xFF100B18)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text(
-                            "ASTAP BETA",
-                            color = Color(0xFFBB86FC),
-                            fontSize = 25.sp
-                        )
-                        Text(
-                            "Твой AI-помощник",
-                            color = Color.LightGray,
-                            fontSize = 13.sp
-                        )
-                    }
+    val background = Color(0xFF100B1C)
+    val purple = Color(0xFF873BCE)
+    val card = Color(0xFF211631)
+    val white = Color.White
 
-                    TextButton(onClick = { showSettings = true }) {
-                        Text("Настройки")
-                    }
+    MaterialTheme {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(background)
+                .padding(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        "ASTAP BETA",
+                        color = white,
+                        fontSize = 23.sp
+                    )
+                    Text(
+                        "Твой AI-помощник",
+                        color = Color.LightGray,
+                        fontSize = 13.sp
+                    )
                 }
 
-                Spacer(Modifier.height(12.dp))
+                TextButton(onClick = {
+                    showSettings = true
+                }) {
+                    Text("Настройки", color = white)
+                }
+            }
 
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(messages) { message ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = if (message.fromUser)
-                                Arrangement.End else Arrangement.Start
-                        ) {
-                            Surface(
-                                color = if (message.fromUser)
-                                    Color(0xFF58358A)
-                                else
-                                    Color(0xFF251C32),
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.widthIn(max = 300.dp)
-                            ) {
-                                Text(
-                                    text = message.text,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(13.dp)
+            Spacer(modifier = Modifier.height(16.dp))
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(messages) { message ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (message.isUser)
+                            Arrangement.End else Arrangement.Start
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    if (message.isUser) purple else card,
+                                    RoundedCornerShape(16.dp)
                                 )
-                            }
-                        }
-                    }
-
-                    if (loading) {
-                        item {
+                                .padding(12.dp)
+                        ) {
                             Text(
-                                "ASTAP думает...",
-                                color = Color(0xFFBB86FC)
+                                message.text,
+                                color = white,
+                                fontSize = 15.sp
                             )
                         }
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                if (loading) {
+                    item {
+                        Text(
+                            "ASTAP думает...",
+                            color = Color.LightGray
+                        )
+                    }
+                }
+            }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        modifier = Modifier.weight(1f),
-                        placeholder = { Text("Напиши сообщение...") },
-                        maxLines = 4,
-                        shape = RoundedCornerShape(18.dp)
-                    )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(card, RoundedCornerShape(18.dp))
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BasicTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(10.dp),
+                    textStyle = TextStyle(
+                        color = white,
+                        fontSize = 15.sp
+                    ),
+                    decorationBox = { innerTextField ->
+                        if (input.isEmpty()) {
+                            Text(
+                                "Напиши сообщение...",
+                                color = Color.Gray
+                            )
+                        }
+                        innerTextField()
+                    }
+                )
 
-                    Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        val question = input.trim()
 
-                    Button(
-                        enabled = !loading && input.isNotBlank(),
-                        onClick = {
-                            val question = input.trim()
+                        if (question.isNotEmpty() && !loading) {
+                            messages.add(ChatMessage(question, true))
+                            input = ""
 
                             if (apiKey.isBlank()) {
-                                showSettings = true
-                            } else {
                                 messages.add(
-                                    ChatMessage(question, true)
+                                    ChatMessage(
+                                        "Добавь Groq API Key в настройках.",
+                                        false
+                                    )
                                 )
-                                input = ""
+                            } else {
                                 loading = true
 
                                 scope.launch {
-                                    try {
-                                        val answer = withContext(Dispatchers.IO) {
-                                            askGroq(apiKey, messages.toList())
+                                    val answer = withContext(Dispatchers.IO) {
+                                        try {
+                                            val client = OkHttpClient()
+
+                                            val json = JSONObject().apply {
+                                                put(
+                                                    "model",
+                                                    "openai/gpt-oss-120b"
+                                                )
+
+                                                val history = JSONArray()
+
+                                                messages
+                                                    .dropLast(1)
+                                                    .takeLast(20)
+                                                    .forEach { msg ->
+                                                        history.put(
+                                                            JSONObject().apply {
+                                                                put(
+                                                                    "role",
+                                                                    if (msg.isUser)
+                                                                        "user"
+                                                                    else
+                                                                        "assistant"
+                                                                )
+                                                                put("content", msg.text)
+                                                            }
+                                                        )
+                                                    }
+
+                                                history.put(
+                                                    JSONObject().apply {
+                                                        put("role", "user")
+                                                        put("content", question)
+                                                    }
+                                                )
+
+                                                put("messages", history)
+                                            }
+
+                                            val body = json.toString()
+                                                .toRequestBody(
+                                                    "application/json".toMediaType()
+                                                )
+
+                                            val request = Request.Builder()
+                                                .url(
+                                                    "https://api.groq.com/openai/v1/chat/completions"
+                                                )
+                                                .addHeader(
+                                                    "Authorization",
+                                                    "Bearer $apiKey"
+                                                )
+                                                .addHeader(
+                                                    "Content-Type",
+                                                    "application/json"
+                                                )
+                                                .post(body)
+                                                .build()
+
+                                            client.newCall(request).execute().use {
+                                                response ->
+                                                val result = response.body
+                                                    ?.string() ?: ""
+
+                                                if (!response.isSuccessful) {
+                                                    "Ошибка Groq ${response.code}: $result"
+                                                } else {
+                                                    JSONObject(result)
+                                                        .getJSONArray("choices")
+                                                        .getJSONObject(0)
+                                                        .getJSONObject("message")
+                                                        .getString("content")
+                                                }
+                                            }
+                                        } catch (e: Exception) {
+                                            "Ошибка: ${e.message}"
                                         }
-                                        messages.add(ChatMessage(answer, false))
-                                    } catch (e: Exception) {
-                                        messages.add(
-                                            ChatMessage(
-                                                "Ошибка: ${e.message ?: "Не удалось получить ответ"}",
-                                                false
-                                            )
-                                        )
-                                    } finally {
-                                        loading = false
                                     }
+
+                                    messages.add(
+                                        ChatMessage(answer, false)
+                                    )
+                                    loading = false
                                 }
                             }
                         }
-                    ) {
-                        Text("➤")
-                    }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = purple
+                    )
+                ) {
+                    Text("➤")
                 }
-
-                Text(
-                    "AI может ошибаться. Проверяй важную информацию.",
-                    color = Color.Gray,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
             }
-        }
 
-        if (showSettings) {
-            AlertDialog(
-                onDismissRequest = { showSettings = false },
-                title = { Text("Настройки ASTAP") },
-                text = {
-                    Column {
-                        Text("Вставь свой API-ключ Groq:")
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = apiKey,
-                            onValueChange = { apiKey = it },
-                            placeholder = { Text("gsk_...") },
-                            singleLine = true
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "Ключ сохраняется на этом телефоне. Не отправляй его никому.",
-                            fontSize = 12.sp
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        prefs.edit()
-                            .putString("api_key", apiKey.trim())
-                            .apply()
-                        showSettings = false
-                    }) {
-                        Text("Сохранить")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = {
-                        showSettings = false
-                    }) {
-                        Text("Закрыть")
-                    }
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                "AI может ошибаться. Проверяй важную информацию.",
+                color = Color.Gray,
+                fontSize = 11.sp
+            )
+        }
+    }
+
+    if (showSettings) {
+        var keyInput by remember { mutableStateOf(apiKey) }
+
+        AlertDialog(
+            onDismissRequest = {
+                showSettings = false
+            },
+            title = {
+                Text("Настройки ASTAP")
+            },
+            text = {
+                Column {
+                    Text("Groq API Key")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = keyInput,
+                        onValueChange = { keyInput = it },
+                        placeholder = {
+                            Text("Вставь API Key")
+                        },
+                        singleLine = true
+                    )
                 }
-            )
-        }
-    }
-}
-
-fun askGroq(
-    apiKey: String,
-    messages: List<ChatMessage>
-): String {
-    val client = OkHttpClient()
-
-    val history = JSONArray()
-
-    history.put(
-        JSONObject()
-            .put("role", "system")
-            .put(
-                "content",
-                "Ты ASTAP BETA — полезный AI-помощник. Отвечай понятно и на языке пользователя."
-            )
-    )
-
-    messages.takeLast(20).forEach { message ->
-        history.put(
-            JSONObject()
-                .put("role", if (message.fromUser) "user" else "assistant")
-                .put("content", message.text)
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    apiKey = keyInput.trim()
+                    prefs.edit()
+                        .putString("api_key", apiKey)
+                        .apply()
+                    showSettings = false
+                }) {
+                    Text("Сохранить")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showSettings = false
+                }) {
+                    Text("Отмена")
+                }
+            }
         )
-    }
-
-    val json = JSONObject()
-        .put("model", "llama-3.3-70b-versatile")
-        .put("messages", history)
-        .put("temperature", 0.7)
-
-    val body = json.toString()
-        .toRequestBody("application/json".toMediaType())
-
-    val request = Request.Builder()
-        .url("https://api.groq.com/openai/v1/chat/completions")
-        .addHeader("Authorization", "Bearer $apiKey")
-        .addHeader("Content-Type", "application/json")
-        .post(body)
-        .build()
-
-    client.newCall(request).execute().use { response ->
-        val result = response.body?.string() ?: ""
-
-        if (!response.isSuccessful) {
-            throw Exception("Groq ${response.code}: $result")
-        }
-
-        return JSONObject(result)
-            .getJSONArray("choices")
-            .getJSONObject(0)
-            .getJSONObject("message")
-            .getString("content")
     }
 }
