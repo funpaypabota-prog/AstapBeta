@@ -4,6 +4,7 @@ package com.astap.beta
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
@@ -31,9 +33,9 @@ import kotlinx.coroutines.*
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
 import org.json.JSONArray
-import android.util.Base64
+import org.json.JSONObject
+import kotlin.random.Random
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,19 +46,66 @@ class MainActivity : ComponentActivity() {
 
 data class Message(
     val text: String,
-    val user: Boolean,
-    val image: Uri? = null
+    val user: Boolean
 )
 
-private val bg = Color(0xFF090713)
-private val panel = Color(0xFF191329)
-private val violet = Color(0xFF9B5CFF)
-private val blue = Color(0xFF55C7FF)
-private val white = Color.White
+data class SnowFlake(
+    val x: Float,
+    val y: Float,
+    val speed: Float,
+    val radius: Float
+)
+
+data class ThemeColors(
+    val background: Color,
+    val panel: Color,
+    val text: Color,
+    val secondary: Color,
+    val accent: Color,
+    val bubble: Color
+)
+
+fun getTheme(name: String): ThemeColors {
+    return when (name) {
+        "Новогодняя" -> ThemeColors(
+            Color(0xFF080808),
+            Color(0xFF202020),
+            Color.White,
+            Color(0xFFBDBDBD),
+            Color.White,
+            Color(0xFF303030)
+        )
+        "Белая" -> ThemeColors(
+            Color(0xFFF4F4F7),
+            Color.White,
+            Color(0xFF171717),
+            Color(0xFF777777),
+            Color(0xFF7250D5),
+            Color(0xFFE7E2F2)
+        )
+        "Чёрно-белая" -> ThemeColors(
+            Color(0xFF777777),
+            Color(0xFF333333),
+            Color.White,
+            Color(0xFFDDDDDD),
+            Color.White,
+            Color(0xFF555555)
+        )
+        else -> ThemeColors(
+            Color(0xFF000000),
+            Color(0xFF171717),
+            Color.White,
+            Color(0xFFAAAAAA),
+            Color(0xFF9B5CFF),
+            Color(0xFF252525)
+        )
+    }
+}
 
 @Composable
 fun AstapApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
+
     val prefs = remember {
         context.getSharedPreferences("astap", Context.MODE_PRIVATE)
     }
@@ -64,15 +113,23 @@ fun AstapApp() {
     var apiKey by remember {
         mutableStateOf(prefs.getString("api_key", "") ?: "")
     }
+
+    var themeName by remember {
+        mutableStateOf(
+            prefs.getString("theme", "Чёрная") ?: "Чёрная"
+        )
+    }
+
+    val colors = getTheme(themeName)
+
+    var tab by remember { mutableIntStateOf(0) }
     var prompt by remember { mutableStateOf("") }
-    var tab by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
 
     val messages = remember {
         mutableStateListOf(
-            Message("Привет! Я ASTAP BETA 💜 Чем займёмся?", false)
+            Message("Привет! Я ASTAP BETA 💜 Чем помогу?", false)
         )
     }
 
@@ -103,104 +160,99 @@ fun AstapApp() {
         }
     }
 
-    val infinite = rememberInfiniteTransition(label = "bubbles")
-    val bubble by infinite.animateFloat(
+    val infinite = rememberInfiniteTransition(label = "snow")
+
+    val snowProgress by infinite.animateFloat(
         initialValue = 0f,
-        targetValue = 18f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(2800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
+            animation = tween(
+                durationMillis = if (prompt.isNotEmpty()) 3500 else 7000,
+                easing = LinearEasing
+            ),
+            repeatMode = RepeatMode.Restart
         ),
-        label = "bubble"
+        label = "snowProgress"
     )
 
+    val snowflakes = remember {
+        List(75) {
+            SnowFlake(
+                Random.nextFloat(),
+                Random.nextFloat(),
+                0.4f + Random.nextFloat() * 1.5f,
+                1.2f + Random.nextFloat() * 2.2f
+            )
+        }
+    }
+
     Box(
-        modifier = Modifier
+        Modifier
             .fillMaxSize()
-            .background(bg)
+            .background(colors.background)
     ) {
-        Box(
-            Modifier
-                .offset(x = (-65).dp, y = 110.dp + bubble.dp)
-                .size(190.dp)
-                .background(
-                    violet.copy(alpha = 0.13f),
-                    CircleShape
-                )
-                .blur(45.dp)
-        )
-
-        Box(
-            Modifier
-                .align(Alignment.BottomEnd)
-                .offset(x = 65.dp, y = (-100).dp - bubble.dp)
-                .size(210.dp)
-                .background(
-                    blue.copy(alpha = 0.12f),
-                    CircleShape
-                )
-                .blur(45.dp)
-        )
-
         Column(
-            modifier = Modifier
+            Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(horizontal = 18.dp)
+                .padding(horizontal = 16.dp)
         ) {
-            Spacer(Modifier.height(15.dp))
+            Spacer(Modifier.height(9.dp))
 
+            // HEADER
             Row(
                 Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
                     Text(
                         "ASTAP BETA",
-                        color = white,
+                        color = colors.text,
                         fontSize = 25.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.ExtraBold
                     )
                     Text(
                         "Твой AI-помощник",
-                        color = Color.LightGray,
+                        color = colors.secondary,
                         fontSize = 12.sp
                     )
                 }
 
                 Box(
                     Modifier
-                        .size(44.dp)
+                        .size(43.dp)
                         .clip(CircleShape)
-                        .background(panel)
-                        .clickable {
-                            tab = 1
-                        },
+                        .background(colors.panel)
+                        .clickable { tab = 1 },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Default.Settings,
                         null,
-                        tint = violet
+                        tint = colors.accent
                     )
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(13.dp))
 
+            // MAIN SCREEN
             AnimatedContent(
                 targetState = tab,
                 modifier = Modifier.weight(1f),
                 transitionSpec = {
-                    fadeIn(tween(160)) +
-                        scaleIn(initialScale = 0.96f) togetherWith
-                        fadeOut(tween(100))
+                    (fadeIn(tween(180)) +
+                        scaleIn(initialScale = 0.96f))
+                        .togetherWith(fadeOut(tween(120)))
                 },
-                label = "screen"
+                label = "pages"
             ) { page ->
+
                 if (page == 0) {
+
                     Column(Modifier.fillMaxSize()) {
+
                         LazyColumn(
                             Modifier
                                 .weight(1f)
@@ -211,6 +263,7 @@ fun AstapApp() {
                                 PaddingValues(vertical = 8.dp)
                         ) {
                             items(messages) { message ->
+
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     horizontalArrangement =
@@ -227,25 +280,18 @@ fun AstapApp() {
                                             )
                                             .background(
                                                 if (message.user)
-                                                    Brush.linearGradient(
-                                                        listOf(
-                                                            violet,
-                                                            Color(0xFF5634A0)
-                                                        )
-                                                    )
+                                                    colors.accent
                                                 else
-                                                    Brush.linearGradient(
-                                                        listOf(
-                                                            panel,
-                                                            Color(0xFF241A38)
-                                                        )
-                                                    )
+                                                    colors.bubble
                                             )
-                                            .padding(15.dp)
+                                            .padding(14.dp)
                                     ) {
                                         Text(
                                             message.text,
-                                            color = white,
+                                            color = if (
+                                                themeName == "Белая" &&
+                                                message.user
+                                            ) Color.White else colors.text,
                                             fontSize = 15.sp
                                         )
                                     }
@@ -256,7 +302,7 @@ fun AstapApp() {
                                 item {
                                     Text(
                                         "ASTAP думает...",
-                                        color = blue
+                                        color = colors.accent
                                     )
                                 }
                             }
@@ -266,13 +312,13 @@ fun AstapApp() {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(bottom = 8.dp),
+                                    .padding(bottom = 5.dp),
                                 verticalAlignment =
                                     Alignment.CenterVertically
                             ) {
                                 Text(
                                     "📷 Фото добавлено",
-                                    color = blue
+                                    color = colors.accent
                                 )
                                 Spacer(Modifier.weight(1f))
                                 TextButton(
@@ -280,18 +326,20 @@ fun AstapApp() {
                                         selectedImage = null
                                     }
                                 ) {
-                                    Text("Убрать", color = violet)
+                                    Text("Убрать")
                                 }
                             }
                         }
 
+                        // INPUT
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(24.dp))
-                                .background(panel)
-                                .padding(7.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .background(colors.panel)
+                                .padding(5.dp),
+                            verticalAlignment =
+                                Alignment.CenterVertically
                         ) {
                             IconButton(
                                 onClick = { camera.launch(null) }
@@ -299,7 +347,7 @@ fun AstapApp() {
                                 Icon(
                                     Icons.Default.CameraAlt,
                                     null,
-                                    tint = blue
+                                    tint = colors.accent
                                 )
                             }
 
@@ -311,7 +359,7 @@ fun AstapApp() {
                                 Icon(
                                     Icons.Default.Image,
                                     null,
-                                    tint = violet
+                                    tint = colors.accent
                                 )
                             }
 
@@ -322,14 +370,14 @@ fun AstapApp() {
                                     .weight(1f)
                                     .padding(9.dp),
                                 textStyle = TextStyle(
-                                    color = white,
+                                    color = colors.text,
                                     fontSize = 14.sp
                                 ),
                                 decorationBox = { inner ->
                                     if (prompt.isEmpty()) {
                                         Text(
                                             "Напиши сообщение...",
-                                            color = Color.Gray
+                                            color = colors.secondary
                                         )
                                     }
                                     inner()
@@ -340,17 +388,15 @@ fun AstapApp() {
                                 enabled = !loading,
                                 onClick = {
                                     val question = prompt.trim()
+
                                     if (question.isNotEmpty()) {
                                         prompt = ""
+
                                         val photo = selectedImage
                                         selectedImage = null
 
                                         messages.add(
-                                            Message(
-                                                question,
-                                                true,
-                                                photo
-                                            )
+                                            Message(question, true)
                                         )
 
                                         if (apiKey.isBlank()) {
@@ -362,6 +408,7 @@ fun AstapApp() {
                                             )
                                         } else {
                                             loading = true
+
                                             scope.launch {
                                                 val answer =
                                                     withContext(
@@ -374,7 +421,8 @@ fun AstapApp() {
                                                             val content =
                                                                 if (photo != null) {
                                                                     val bytes =
-                                                                        context.contentResolver
+                                                                        context
+                                                                            .contentResolver
                                                                             .openInputStream(photo)
                                                                             ?.use {
                                                                                 it.readBytes()
@@ -429,7 +477,7 @@ fun AstapApp() {
                                                                     )
                                                                     .put(
                                                                         "content",
-                                                                        "Ты ASTAP BETA, полезный AI-помощник. Если пользователь прислал фото задания, внимательно прочитай его и реши задание с объяснением."
+                                                                        "Ты ASTAP BETA. Отвечай понятно, дружелюбно и подробно. Если прислали фото задания, реши его и объясни решение."
                                                                     )
                                                             )
 
@@ -445,14 +493,17 @@ fun AstapApp() {
                                                                     )
                                                             )
 
+                                                            val model =
+                                                                if (photo != null)
+                                                                    "qwen/qwen3.8-27b"
+                                                                else
+                                                                    "openai/gpt-oss-120b"
+
                                                             val json =
                                                                 JSONObject()
                                                                     .put(
                                                                         "model",
-                                                                        if (photo != null)
-                                                                            "meta-llama/llama-4-scout-17b-16e-instruct"
-                                                                        else
-                                                                            "openai/gpt-oss-120b"
+                                                                        model
                                                                     )
                                                                     .put(
                                                                         "messages",
@@ -518,39 +569,122 @@ fun AstapApp() {
                                 Icon(
                                     Icons.Default.Send,
                                     null,
-                                    tint = violet
+                                    tint = colors.accent
                                 )
                             }
                         }
 
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(5.dp))
+
                         Text(
                             "AI может ошибаться. Проверяй важную информацию.",
-                            color = Color.Gray,
+                            color = colors.secondary,
                             fontSize = 10.sp
                         )
                     }
+
                 } else {
+
+                    // SETTINGS
                     Column(
                         Modifier
                             .fillMaxSize()
-                            .verticalScroll(
-                                rememberScrollState()
-                            )
+                            .verticalScroll(rememberScrollState())
                     ) {
                         Text(
                             "Настройки",
-                            color = white,
-                            fontSize = 23.sp,
+                            color = colors.text,
+                            fontSize = 24.sp,
                             fontWeight = FontWeight.Bold
                         )
+
+                        Spacer(Modifier.height(20.dp))
+
+                        Text(
+                            "Оформление приложения",
+                            color = colors.accent,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Spacer(Modifier.height(12.dp))
+
+                        val themes = listOf(
+                            "Новогодняя",
+                            "Чёрная",
+                            "Белая",
+                            "Чёрно-белая"
+                        )
+
+                        themes.forEach { name ->
+                            val theme = getTheme(name)
+
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 9.dp)
+                                    .clip(RoundedCornerShape(17.dp))
+                                    .background(theme.panel)
+                                    .border(
+                                        width = if (themeName == name)
+                                            2.dp else 1.dp,
+                                        color = if (themeName == name)
+                                            colors.accent
+                                        else
+                                            Color.Gray.copy(alpha = 0.25f),
+                                        shape = RoundedCornerShape(17.dp)
+                                    )
+                                    .clickable {
+                                        themeName = name
+                                        prefs.edit()
+                                            .putString("theme", name)
+                                            .apply()
+                                    }
+                                    .padding(15.dp),
+                                verticalAlignment =
+                                    Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(35.dp)
+                                        .clip(CircleShape)
+                                        .background(theme.background),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    when (name) {
+                                        "Новогодняя" -> Text("❄")
+                                        "Белая" -> Text("☀")
+                                        "Чёрно-белая" -> Text("◐")
+                                        else -> Text("●", color = Color.White)
+                                    }
+                                }
+
+                                Spacer(Modifier.width(13.dp))
+
+                                Text(
+                                    name,
+                                    color = theme.text,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                if (themeName == name) {
+                                    Icon(
+                                        Icons.Default.CheckCircle,
+                                        null,
+                                        tint = theme.accent
+                                    )
+                                }
+                            }
+                        }
 
                         Spacer(Modifier.height(18.dp))
 
                         Text(
                             "Подключение Groq",
-                            color = blue,
-                            fontSize = 14.sp
+                            color = colors.accent,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
                         )
 
                         Spacer(Modifier.height(8.dp))
@@ -559,17 +693,21 @@ fun AstapApp() {
                             value = apiKey,
                             onValueChange = { apiKey = it },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Groq API Key") },
+                            label = {
+                                Text("Groq API Key")
+                            },
                             singleLine = true,
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = white,
-                                unfocusedTextColor = white,
-                                focusedBorderColor = violet,
-                                unfocusedBorderColor = Color.Gray
+                                focusedTextColor = colors.text,
+                                unfocusedTextColor = colors.text,
+                                focusedBorderColor = colors.accent,
+                                unfocusedBorderColor = colors.secondary,
+                                focusedLabelColor = colors.accent,
+                                unfocusedLabelColor = colors.secondary
                             )
                         )
 
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(10.dp))
 
                         Button(
                             onClick = {
@@ -578,52 +716,85 @@ fun AstapApp() {
                                     .apply()
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = violet
+                                containerColor = colors.accent
                             )
                         ) {
-                            Text("Сохранить ключ")
+                            Text(
+                                "Сохранить ключ",
+                                color = if (themeName == "Белая")
+                                    Color.White else Color.Black
+                            )
                         }
 
                         Spacer(Modifier.height(25.dp))
 
                         Text(
-                            "ASTAP BETA",
-                            color = white,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        Text(
-                            "Версия 2.0 • AI Assistant",
-                            color = Color.Gray
+                            "ASTAP BETA • Версия 3.0",
+                            color = colors.secondary,
+                            fontSize = 12.sp
                         )
                     }
                 }
             }
 
+            // NAVIGATION - RAISED HIGHER
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp)
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(panel)
+                    .padding(top = 5.dp, bottom = 25.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(colors.panel)
                     .padding(6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 NavigationBubble(
-                    title = "Чат",
-                    icon = Icons.Default.Chat,
-                    selected = tab == 0
+                    "Чат",
+                    Icons.Default.Chat,
+                    tab == 0,
+                    colors
                 ) {
                     tab = 0
                 }
 
                 NavigationBubble(
-                    title = "Настройки",
-                    icon = Icons.Default.Settings,
-                    selected = tab == 1
+                    "Настройки",
+                    Icons.Default.Settings,
+                    tab == 1,
+                    colors
                 ) {
                     tab = 1
+                }
+            }
+        }
+
+        // NEW YEAR SNOW
+        if (themeName == "Новогодняя") {
+            Canvas(Modifier.fillMaxSize()) {
+                val count =
+                    if (prompt.isNotEmpty()) 75 else 38
+
+                snowflakes.take(count).forEach { flake ->
+                    val y =
+                        ((flake.y + snowProgress * flake.speed) % 1f) *
+                            size.height
+
+                    val x =
+                        flake.x * size.width +
+                            kotlin.math.sin(
+                                (snowProgress * 6.28f + flake.y) *
+                                    2f
+                            ) * 12f
+
+                    drawCircle(
+                        color = Color.White.copy(
+                            alpha = 0.45f + flake.radius / 6f
+                        ),
+                        radius = flake.radius,
+                        center = androidx.compose.ui.geometry.Offset(
+                            x,
+                            y
+                        )
+                    )
                 }
             }
         }
@@ -635,11 +806,13 @@ fun NavigationBubble(
     title: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     selected: Boolean,
+    colors: ThemeColors,
     onClick: () -> Unit
 ) {
-    val color by animateColorAsState(
-        if (selected) violet else Color.Gray,
-        label = "navColor"
+    val tint by animateColorAsState(
+        targetValue = if (selected)
+            colors.accent else colors.secondary,
+        label = "navigation"
     )
 
     Row(
@@ -647,24 +820,26 @@ fun NavigationBubble(
             .clip(CircleShape)
             .background(
                 if (selected)
-                    violet.copy(alpha = 0.20f)
+                    colors.accent.copy(alpha = 0.16f)
                 else
                     Color.Transparent
             )
             .clickable { onClick() }
-            .padding(horizontal = 25.dp, vertical = 12.dp),
+            .padding(horizontal = 24.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             icon,
             null,
-            tint = color,
+            tint = tint,
             modifier = Modifier.size(19.dp)
         )
+
         Spacer(Modifier.width(7.dp))
+
         Text(
             title,
-            color = color,
+            color = tint,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold
         )
